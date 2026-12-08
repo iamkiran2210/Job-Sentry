@@ -10,6 +10,7 @@ from app.models.company import Company
 from app.models.user import User, UserRole
 from app.schemas.company import (
     CompanyCreateRequest,
+    CompanyEmailSettingsUpdateRequest,
     CompanyMemberGrantRequest,
     CompanyUpdateRequest,
 )
@@ -107,6 +108,53 @@ class CompaniesService:
                 setattr(company, field, value.strip())
             else:
                 setattr(company, field, value)
+
+        await db.commit()
+        await db.refresh(company)
+        return company
+
+    @staticmethod
+    async def update_email_settings(
+        db: AsyncSession,
+        current_user: User,
+        request: CompanyEmailSettingsUpdateRequest,
+    ) -> Company:
+        """Configure the company's sender email address and optional SMTP credentials for candidate notifications."""
+        from app.modules.candidate_intelligence.notifications import (
+            encrypt_smtp_password,
+            infer_smtp_defaults,
+        )
+
+        CompaniesService._require_company_admin(current_user)
+        result = await db.execute(select(Company).where(Company.id == current_user.company_id))
+        company = result.scalar_one_or_none()
+        if not company:
+            raise NotFoundException("Associated company could not be found")
+
+        email = str(request.notification_email).strip().lower() if request.notification_email else None
+        company.notification_email = email
+        company.notification_sender_name = (
+            request.notification_sender_name.strip()
+            if request.notification_sender_name and request.notification_sender_name.strip()
+            else None
+        )
+        company.notification_provider = request.notification_provider
+
+        inferred_host, inferred_port, inferred_tls = infer_smtp_defaults(email)
+        clean_host = request.smtp_host.strip() if request.smtp_host and request.smtp_host.strip() else None
+        company.smtp_host = clean_host or inferred_host
+        company.smtp_port = request.smtp_port or inferred_port
+        company.smtp_username = (
+            request.smtp_username.strip()
+            if request.smtp_username and request.smtp_username.strip()
+            else email
+        )
+        company.smtp_use_tls = request.smtp_use_tls if request.smtp_host else inferred_tls
+
+        if request.clear_smtp_password:
+            company.smtp_password_encrypted = None
+        elif request.smtp_password and request.smtp_password.strip():
+            company.smtp_password_encrypted = encrypt_smtp_password(request.smtp_password.strip())
 
         await db.commit()
         await db.refresh(company)

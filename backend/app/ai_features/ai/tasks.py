@@ -25,7 +25,7 @@ from app.ai_features.schemas.requirement_suggestions import JobRequirementSugges
 from app.ai_features.schemas.resume_extraction import ExtractedProfileData
 
 from .engine import StructuredExtractor, TaskSpec
-from .settings import AISettings, get_ai_settings
+from .settings import AISettings, get_ai_settings, get_effective_ai_settings
 
 RESUME_INSTRUCTIONS = """<role>
 You are a high-recall, zero-hallucination resume-parsing specialist for an auditable recruiting intelligence system.
@@ -422,7 +422,10 @@ def _cached(name: str,
 
 
 def get_extractor(name: str) -> StructuredExtractor:
-    return _cached(name, get_ai_settings().model_dump_json())
+    effective = get_effective_ai_settings()
+    if effective is not get_ai_settings():
+        return build_extractor(name, effective)
+    return _cached(name, effective.model_dump_json())
 
 
 def build_extractor(name: str, settings: AISettings) -> StructuredExtractor:

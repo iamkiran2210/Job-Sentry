@@ -19,6 +19,17 @@ SENSITIVE_KEYS = (
     "token",
     "secret",
     "api_key",
+    "stripe",
+    "byok",
+    "private_key",
+    "dsn",
+    "database_url",
+    "redis_url",
+    "supabase",
+    "s3_secret",
+    "aws_secret",
+    "access_key",
+    "encryption_key",
     "email",
     "phone",
     "resume",
@@ -159,6 +170,12 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        req_headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        is_https = (
+            scope.get("scheme") == "https"
+            or req_headers.get(b"x-forwarded-proto", b"").lower() == b"https"
+        )
+
         async def send_with_security_headers(message):
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
@@ -168,6 +185,10 @@ class SecurityHeadersMiddleware:
                     (b"x-frame-options", b"DENY"),
                     (b"referrer-policy", b"strict-origin-when-cross-origin"),
                 ]
+                if is_https:
+                    additions.append(
+                        (b"strict-transport-security", b"max-age=31536000; includeSubDomains")
+                    )
                 content_type = next(
                     (value for key, value in headers if key.lower() == b"content-type"), b""
                 )

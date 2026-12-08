@@ -128,10 +128,10 @@ describe('recruiter workflow against documented API shapes', () => {
     expect(jobs.length).toBe(1);
     expect(mock.db.calls.some((c) => c === 'POST /auth/refresh')).toBe(true);
   });
-  it('google: existing-user route fails, sign-up route succeeds (fallback)', async () => {
+  it('google: signs in directly via public /auth/sign/google endpoint', async () => {
     S.client.tokens.clear();
     await S.auth.loginWithGoogle('fake-id-token');
-    expect(mock.db.calls.filter((c) => c.endsWith('/auth/google') || c.endsWith('/auth/sign/google'))).toEqual(['POST /auth/google', 'POST /auth/sign/google']);
+    expect(mock.db.calls.filter((c) => c.endsWith('/auth/google') || c.endsWith('/auth/sign/google'))).toEqual(['POST /auth/sign/google']);
   });
   it('weights: basis points, even split and the must-total-100% rule', async () => {
     const { weightStatus, evenBps, toBps, fmtPct } = await import('$lib/weights');

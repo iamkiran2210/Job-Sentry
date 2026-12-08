@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { mode } from "mode-watcher";
 	import { Toaster as Sonner, type ToasterProps as SonnerProps } from "svelte-sonner";
 	import Loader2Icon from '@lucide/svelte/icons/loader-2';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
@@ -11,29 +10,32 @@
 </script>
 
 <Sonner
-	theme={mode.current}
+	theme="light"
 	class="toaster group"
-	style="--normal-bg: var(--color-popover); --normal-text: var(--color-popover-foreground); --normal-border: var(--color-border);"
+	style="--normal-bg: #ffffff; --normal-text: #172033; --normal-border: #e2e8f0;"
 	toastOptions={{
 		classes: {
 			toast: "cn-toast",
+			title: "cn-toast-title",
+			description: "cn-toast-description",
+			closeButton: "cn-toast-close",
 		},
 	}}
 	{...restProps}
 >
 	{#snippet loadingIcon()}
-		<Loader2Icon class="size-4 animate-spin" />
+		<Loader2Icon class="size-4 animate-spin text-blue-600" />
 	{/snippet}
 	{#snippet successIcon()}
-		<CircleCheckIcon class="size-4" />
+		<CircleCheckIcon class="size-4 text-emerald-600" />
 	{/snippet}
 	{#snippet errorIcon()}
-		<OctagonXIcon class="size-4" />
+		<OctagonXIcon class="size-4 text-red-600" />
 	{/snippet}
 	{#snippet infoIcon()}
-		<InfoIcon class="size-4" />
+		<InfoIcon class="size-4 text-blue-600" />
 	{/snippet}
 	{#snippet warningIcon()}
-		<TriangleAlertIcon class="size-4" />
+		<TriangleAlertIcon class="size-4 text-yellow-500" />
 	{/snippet}
 </Sonner>

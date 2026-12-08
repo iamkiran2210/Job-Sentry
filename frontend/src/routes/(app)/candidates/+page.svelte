@@ -9,10 +9,8 @@
   import * as Table from '$lib/components/ui/table';
   import { Input } from '$lib/components/ui/input';
   import { Button } from '$lib/components/ui/button';
-  import { Badge } from '$lib/components/ui/badge';
-  import { Card, CardContent } from '$lib/components/ui/card';
   import { Alert, AlertTitle, AlertDescription } from '$lib/components/ui/alert';
-  import { Search, AlertCircle, Trash2, Loader2 } from '@lucide/svelte';
+  import { Search, AlertCircle, Trash2, Loader2, Users } from '@lucide/svelte';
 
   let all = $state<DirectoryEntry[]>([]);
   let st = $state<'loading' | 'ready' | 'error'>('loading');
@@ -59,28 +57,40 @@
   const pages = $derived(Math.max(1, Math.ceil(filtered.length / SIZE)));
   const rows = $derived(filtered.slice((pg - 1) * SIZE, pg * SIZE));
 
-  const NP = 'Not provided';
+  function initialsOf(name?: string | null, email?: string | null) {
+    const src = (name || email || '?').trim();
+    return src
+      .split(/[\s@.]+/)
+      .filter(Boolean)
+      .map((p) => p[0])
+      .slice(0, 2)
+      .join('')
+      .toUpperCase();
+  }
 </script>
 
-<div class="space-y-6">
-  <div class="space-y-1">
-    <h1 class="text-3xl font-bold tracking-tight text-foreground">Candidate Directory</h1>
-    <p class="text-sm text-muted-foreground">
-      Unified pool of all applicants. Scores, ranks, and statuses are strictly job-specific.
-    </p>
-  </div>
+<div class="mx-auto max-w-6xl space-y-6 pb-6">
+  <!-- Minimal Header + Inline Search -->
+  <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div class="space-y-1">
+      <p class="text-xs font-medium text-slate-500">
+        {st === 'ready' ? `${all.length.toLocaleString()} candidate${all.length === 1 ? '' : 's'} in pool` : 'Talent pool'}
+      </p>
+      <h1 class="text-2xl font-semibold tracking-tight text-slate-900 sm:text-[28px]">Candidates</h1>
+    </div>
 
-  <div class="relative w-full sm:w-72">
-    <Search class="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-    <Input
-      type="search"
-      aria-label="Search candidates"
-      placeholder="Search candidate name or email…"
-      bind:value={q}
-      oninput={() => (pg = 1)}
-      class="pl-9"
-    />
-  </div>
+    <div class="relative w-full sm:w-72">
+      <Search class="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+      <Input
+        type="search"
+        aria-label="Search candidates"
+        placeholder="Search by name or email…"
+        bind:value={q}
+        oninput={() => (pg = 1)}
+        class="h-9 rounded-full border-slate-200/90 bg-white pl-9 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)]"
+      />
+    </div>
+  </header>
 
   {#if st === 'loading'}
     <Skeleton rows={6} />
@@ -91,76 +101,101 @@
       <AlertDescription>Could not retrieve candidate directory data.</AlertDescription>
     </Alert>
   {:else if rows.length === 0}
-    <Card class="border-border bg-card">
-      <CardContent class="p-12 text-center text-sm text-muted-foreground">
-        {all.length ? 'No candidates match your search.' : 'No candidates in directory yet. Upload resumes to a job to build your talent pool.'}
-      </CardContent>
-    </Card>
+    <div class="rounded-2xl border border-slate-200/80 bg-white p-14 text-center space-y-3 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+      <div class="mx-auto flex size-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+        <Users class="size-5" />
+      </div>
+      <p class="text-sm font-medium text-slate-900">
+        {all.length ? 'No candidates match your search' : 'No candidates yet'}
+      </p>
+      <p class="text-xs text-slate-500">
+        {all.length
+          ? 'Try a different name or email.'
+          : 'Upload resumes inside any job to populate your candidate directory.'}
+      </p>
+      {#if !all.length}
+        <div class="pt-1">
+          <Button href="/jobs" variant="outline" size="sm" class="rounded-full px-4">
+            Go to Jobs
+          </Button>
+        </div>
+      {/if}
+    </div>
   {:else}
-    <Card class="border-0 bg-card shadow-sm w-full min-w-0 overflow-hidden">
-      <div class="overflow-x-auto w-full">
+    <section class="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <div class="overflow-x-auto">
         <Table.Root class="w-full">
           <Table.Header>
-            <Table.Row>
-              <Table.Head class="w-48 text-left font-semibold text-foreground">Name</Table.Head>
-              <Table.Head class="w-56 text-left font-semibold text-foreground">Email</Table.Head>
-              <Table.Head class="w-28 text-center font-semibold text-foreground">Applications</Table.Head>
-              <Table.Head class="min-w-64 text-left font-semibold text-foreground">Jobs Applied</Table.Head>
-              <Table.Head class="w-36 text-right font-semibold text-foreground">Last Applied</Table.Head>
-              <Table.Head class="w-24 text-right font-semibold text-foreground">Actions</Table.Head>
+            <Table.Row class="border-slate-100 bg-slate-50/60 hover:bg-slate-50/60">
+              <Table.Head class="px-6 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500">Candidate</Table.Head>
+              <Table.Head class="py-3 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500">Email</Table.Head>
+              <Table.Head class="py-3 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">Apps</Table.Head>
+              <Table.Head class="py-3 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500">Roles applied</Table.Head>
+              <Table.Head class="py-3 text-right text-[11px] font-medium uppercase tracking-wider text-slate-500">Last applied</Table.Head>
+              <Table.Head class="px-6 py-3 text-right text-[11px] font-medium uppercase tracking-wider text-slate-500"></Table.Head>
             </Table.Row>
           </Table.Header>
 
           <Table.Body>
             {#each rows as e (e.key)}
-              <Table.Row class="hover:bg-muted/30 transition-colors">
-                <Table.Cell class="w-48 text-left whitespace-normal font-medium align-middle">
-                  {#if e.candidateId}
-                    <a class="font-semibold text-primary hover:underline" href={`/candidates/${e.candidateId}`}>
-                      {e.name ?? 'Unnamed candidate'}
-                    </a>
-                  {:else}
-                    <span class="font-semibold text-foreground">{e.name ?? 'Unnamed candidate'}</span>
-                  {/if}
+              <Table.Row class="border-slate-100 transition-colors hover:bg-slate-50/60">
+                <Table.Cell class="px-6 py-3.5 text-left align-middle">
+                  <div class="flex items-center gap-3">
+                    <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600">
+                      {initialsOf(e.name, e.email)}
+                    </span>
+                    {#if e.candidateId}
+                      <a class="font-medium text-slate-900 hover:text-primary transition-colors" href={`/candidates/${e.candidateId}`}>
+                        {e.name ?? 'Unnamed candidate'}
+                      </a>
+                    {:else}
+                      <span class="font-medium text-slate-900">{e.name ?? 'Unnamed candidate'}</span>
+                    {/if}
+                  </div>
                 </Table.Cell>
-                <Table.Cell class="w-56 text-left whitespace-normal break-all text-muted-foreground text-sm align-middle">
-                  {e.email ?? NP}
+                <Table.Cell class="py-3.5 text-left text-xs text-slate-500 break-all align-middle">
+                  {e.email || '—'}
                 </Table.Cell>
-                <Table.Cell class="w-28 text-center tabular-nums font-semibold text-foreground align-middle">
+                <Table.Cell class="py-3.5 text-center text-xs font-medium text-slate-900 tabular-nums align-middle">
                   {e.applications}
                 </Table.Cell>
-                <Table.Cell class="min-w-64 text-left whitespace-normal align-middle">
+                <Table.Cell class="py-3.5 text-left align-middle">
                   {#if e.jobs.length}
-                    <div class="flex flex-wrap items-center gap-1.5 py-0.5">
-                      {#each e.jobs as j}
-                        <Badge variant="secondary" class="text-xs font-normal bg-slate-100 text-slate-800 border-slate-200">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      {#each e.jobs.slice(0, 3) as j}
+                        <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
                           {j}
-                        </Badge>
+                        </span>
                       {/each}
+                      {#if e.jobs.length > 3}
+                        <span class="rounded-full bg-slate-50 px-2 py-0.5 text-[11px] text-slate-500">
+                          +{e.jobs.length - 3}
+                        </span>
+                      {/if}
                     </div>
                   {:else}
-                    <span class="text-muted-foreground text-xs">{NP}</span>
+                    <span class="text-xs text-slate-400">—</span>
                   {/if}
                 </Table.Cell>
-                <Table.Cell class="w-36 text-right whitespace-nowrap text-muted-foreground text-sm align-middle">
+                <Table.Cell class="py-3.5 text-right text-xs text-slate-500 whitespace-nowrap tabular-nums align-middle">
                   {fmtDate(e.lastApplied ?? undefined)}
                 </Table.Cell>
-                <Table.Cell class="w-24 text-right align-middle">
+                <Table.Cell class="px-6 py-3.5 text-right align-middle">
                   {#if e.candidateId}
-                    <Button
-                      variant="ghost"
-                      size="sm"
+                    <button
+                      type="button"
                       disabled={deletingId === e.candidateId}
                       onclick={() => removeCandidate(e)}
-                      class="h-7 px-2 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+                      class="inline-flex size-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 cursor-pointer"
                       aria-label={`Delete ${e.name ?? 'candidate'}`}
+                      title="Delete candidate"
                     >
                       {#if deletingId === e.candidateId}
                         <Loader2 class="size-3.5 animate-spin" />
                       {:else}
                         <Trash2 class="size-3.5" />
                       {/if}
-                    </Button>
+                    </button>
                   {/if}
                 </Table.Cell>
               </Table.Row>
@@ -169,33 +204,31 @@
         </Table.Root>
       </div>
 
-      <!-- Pagination -->
-      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-muted-foreground">
-        <span>Showing {rows.length} of {filtered.length} candidates</span>
+      <!-- Clean Pagination Footer -->
+      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-6 py-3.5 text-xs text-slate-500">
+        <span>Showing {rows.length} of {filtered.length} candidate{filtered.length === 1 ? '' : 's'}</span>
         <div class="flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
             disabled={pg <= 1}
             onclick={() => pg--}
-            class="h-7 px-2.5 text-xs"
+            class="h-7 rounded-full border-slate-200 px-3 text-xs shadow-none"
           >
             Previous
           </Button>
-          <span class="px-2 font-medium text-foreground">
-            Page {pg} of {pages}
-          </span>
+          <span class="px-1 font-medium text-slate-700">Page {pg} of {pages}</span>
           <Button
             variant="outline"
             size="sm"
             disabled={pg >= pages}
             onclick={() => pg++}
-            class="h-7 px-2.5 text-xs"
+            class="h-7 rounded-full border-slate-200 px-3 text-xs shadow-none"
           >
             Next
           </Button>
         </div>
       </div>
-    </Card>
+    </section>
   {/if}
 </div>

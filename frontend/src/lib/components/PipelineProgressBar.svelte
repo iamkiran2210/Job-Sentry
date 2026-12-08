@@ -7,6 +7,7 @@
     type PipelineJobTask,
     type PipelineStage
   } from '$lib/stores/pipeline-progress.svelte';
+  import { networkStatus } from '$lib/stores/network.svelte';
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import {
@@ -15,7 +16,9 @@
     Loader2,
     X,
     ArrowRight,
-    Briefcase
+    Briefcase,
+    WifiOff,
+    RefreshCw
   } from '@lucide/svelte';
 
   let now = $state(Date.now());
@@ -32,6 +35,7 @@
     verifying: 2,
     ranking: 3,
     notifying: 4,
+    waiting_connection: 2,
     completed: 5,
     failed: -1
   };
@@ -64,7 +68,7 @@
 
   function stepState(task: PipelineJobTask, stepKey: PipelineStage): 'done' | 'active' | 'pending' {
     if (task.stage === 'completed') return 'done';
-    if (task.stage === 'failed') return 'pending';
+    if (task.stage === 'failed' || task.stage === 'waiting_connection') return 'pending';
     const cur = STAGE_ORDER[task.stage];
     const target = STAGE_ORDER[stepKey];
     if (target < cur) return 'done';
@@ -82,16 +86,42 @@
   }
 </script>
 
-{#if pipelineProgress.tasks.length > 0}
+{#if !networkStatus.isConnected || pipelineProgress.tasks.length > 0}
   <div
     class="sticky top-14 z-10 border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85 shadow-xs"
     role="status"
     aria-live="polite"
   >
+    {#if !networkStatus.isConnected}
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/90 px-4 sm:px-6 py-2 text-xs text-amber-900">
+        <div class="flex items-center gap-2 min-w-0">
+          <WifiOff class="size-4 text-amber-600 shrink-0" />
+          <span class="font-medium">
+            {networkStatus.online ? 'Server unreachable' : 'No internet connection'}
+          </span>
+          <span class="text-amber-800 truncate">
+            — Active tasks are paused and will automatically resume & re-run once you reconnect.
+          </span>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={networkStatus.checking}
+          onclick={() => networkStatus.checkNow(false)}
+          class="h-6 px-2.5 text-[11px] border-amber-300 bg-white/80 text-amber-900 hover:bg-amber-100 shrink-0"
+        >
+          <RefreshCw class={`mr-1 size-3 ${networkStatus.checking ? 'animate-spin' : ''}`} />
+          {networkStatus.checking ? 'Checking…' : 'Reconnect'}
+        </Button>
+      </div>
+    {/if}
+
     {#each pipelineProgress.tasks as task (task.id)}
       {@const steps = stepsFor(task)}
       {@const isDone = task.stage === 'completed'}
       {@const isErr = task.stage === 'failed'}
+      {@const isWaiting = task.stage === 'waiting_connection'}
+      {@const canRetry = (isWaiting || isErr) && (!!task.retryPayload || !!task.resumeIds?.length)}
       {@const onRankingPage = page.url.pathname === `/jobs/${task.jobId}/applicants`}
       <div class="relative px-4 sm:px-6 py-2.5">
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -99,6 +129,8 @@
           <div class="flex items-center gap-2.5 min-w-0">
             {#if isDone}
               <CheckCircle2 class="size-4 text-emerald-600 shrink-0" />
+            {:else if isWaiting}
+              <WifiOff class="size-4 text-amber-600 shrink-0" />
             {:else if isErr}
               <AlertCircle class="size-4 text-destructive shrink-0" />
             {:else}
@@ -119,12 +151,20 @@
               class={`text-[11px] font-medium shrink-0 ${
                 isDone
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : isErr
-                    ? 'border-rose-200 bg-rose-50 text-rose-700'
-                    : 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                  : isWaiting
+                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    : isErr
+                      ? 'border-rose-200 bg-rose-50 text-rose-700'
+                      : 'border-indigo-200 bg-indigo-50 text-indigo-700'
               }`}
             >
-              {isDone ? 'Completed' : isErr ? 'Attention needed' : KIND_LABEL[task.kind]}
+              {isDone
+                ? 'Completed'
+                : isWaiting
+                  ? 'Waiting for connection'
+                  : isErr
+                    ? 'Attention needed'
+                    : KIND_LABEL[task.kind]}
             </Badge>
 
             {#if task.subject}
@@ -162,7 +202,7 @@
             {/each}
           </ol>
 
-          <!-- Right: Plain-English Status Detail + Elapsed + % + View / Dismiss -->
+          <!-- Right: Plain-English Status Detail + Elapsed + % + Retry / View / Dismiss -->
           <div class="flex items-center gap-2.5 ml-auto">
             <span class="text-xs text-muted-foreground truncate max-w-[200px] sm:max-w-[280px]" title={task.detail}>
               {task.detail}
@@ -170,7 +210,7 @@
             <span class="hidden sm:inline text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
               {elapsedLabel(task)}
             </span>
-            {#if !isErr}
+            {#if !isErr && !isWaiting}
               <span
                 class={`text-xs font-mono font-semibold tabular-nums shrink-0 ${
                   isDone ? 'text-emerald-600' : 'text-indigo-600'
@@ -178,6 +218,17 @@
               >
                 {Math.round(task.progress)}%
               </span>
+            {/if}
+            {#if canRetry}
+              <Button
+                variant="outline"
+                size="sm"
+                onclick={() => pipelineProgress.retryTask(task.id)}
+                class="h-6 px-2 text-[11px] shrink-0"
+              >
+                <RefreshCw class="mr-1 size-3" />
+                Retry now
+              </Button>
             {/if}
             {#if !onRankingPage}
               <Button
@@ -207,9 +258,11 @@
             style={`width: ${isErr ? 100 : Math.min(100, Math.max(4, task.progress))}%; background: ${
               isErr
                 ? '#F43F5E'
-                : isDone
-                  ? '#10B981'
-                  : 'linear-gradient(90deg, #4F46E5, #06B6D4)'
+                : isWaiting
+                  ? '#F59E0B'
+                  : isDone
+                    ? '#10B981'
+                    : 'linear-gradient(90deg, #4F46E5, #06B6D4)'
             }`}
           ></div>
         </div>

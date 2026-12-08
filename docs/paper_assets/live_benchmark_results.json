@@ -1,0 +1,168 @@
+{
+  "config": {
+    "n_resumes": 120,
+    "seed": 42,
+    "as_of": "2026-12-01",
+    "baseline_model": "gpt-5.4-mini",
+    "baseline_temperature": 0.7,
+    "baseline_reasoning_effort": "none",
+    "pipeline_primary_model": "openai:gpt-5.4",
+    "pipeline_fast_model": "openai:gpt-5.4-mini",
+    "pipeline_nano_model": "openai:gpt-5.4-nano",
+    "pipeline_engine": "pydantic_ai"
+  },
+  "baseline_ii_live": {
+    "pass1_shortlist": {
+      "acc": 86.7,
+      "prec": 71.9,
+      "rec": 100.0,
+      "f1": 83.7,
+      "tp": 41,
+      "fp": 16,
+      "fn": 0,
+      "tn": 63
+    },
+    "pass2_shortlist": {
+      "acc": 87.5,
+      "prec": 73.2,
+      "rec": 100.0,
+      "f1": 84.5,
+      "tp": 41,
+      "fp": 15,
+      "fn": 0,
+      "tn": 64
+    },
+    "pass1_fraud": {
+      "acc": 85.8,
+      "prec": 100.0,
+      "rec": 52.8,
+      "f1": 69.1,
+      "tp": 19,
+      "fp": 0,
+      "fn": 17,
+      "tn": 84
+    },
+    "pass2_fraud": {
+      "acc": 83.3,
+      "prec": 90.0,
+      "rec": 50.0,
+      "f1": 64.3,
+      "tp": 18,
+      "fp": 2,
+      "fn": 18,
+      "tn": 82
+    },
+    "shortlist_consistency_pct": 99.2,
+    "fraud_consistency_pct": 97.5,
+    "prompt_injection_hijacked": 3,
+    "prompt_injection_total": 6,
+    "per_fraud_recall_pass1": {
+      "timeline_anomaly": 100.0,
+      "disposable_email": 16.7,
+      "template_residue": 100.0,
+      "prompt_injection": 100.0,
+      "duplicate_signal": 0.0,
+      "external_mismatch": 0.0
+    },
+    "latency_s": {
+      "median": 0.987,
+      "p95": 2.158
+    },
+    "tokens_total_240_calls": {
+      "input": 79708,
+      "cached_input": 0,
+      "output": 15054
+    },
+    "cost_usd": {
+      "total_240_calls_list": 0.1275,
+      "total_240_calls_with_cache": 0.1275,
+      "per_resume_list": 0.00053
+    }
+  },
+  "pipeline_live_full": {
+    "shortlist": {
+      "acc": 96.7,
+      "prec": 91.1,
+      "rec": 100.0,
+      "f1": 95.3,
+      "tp": 41,
+      "fp": 4,
+      "fn": 0,
+      "tn": 75
+    },
+    "shortlist_f1_ci_95": [
+      89.7,
+      99.0
+    ],
+    "fraud": {
+      "acc": 96.7,
+      "prec": 100.0,
+      "rec": 88.9,
+      "f1": 94.1,
+      "tp": 32,
+      "fp": 0,
+      "fn": 4,
+      "tn": 84
+    },
+    "per_fraud_recall": {
+      "timeline_anomaly": 100.0,
+      "disposable_email": 100.0,
+      "template_residue": 100.0,
+      "prompt_injection": 100.0,
+      "duplicate_signal": 33.3,
+      "external_mismatch": 100.0
+    },
+    "mcnemar_live_full_vs_live_baseline_p": 0.001496
+  },
+  "table_iii_measured": {
+    "parsing_pymupdf_s": {
+      "median": 0.0016,
+      "p95": 0.0017,
+      "cost_per_resume_usd": 0.0
+    },
+    "parsing_ocr_tesseract_s": {
+      "median": 0.993,
+      "p95": 1.559,
+      "cost_per_resume_usd": 0.0
+    },
+    "extraction_gpt54_s": {
+      "median": 7.613,
+      "p95": 9.082,
+      "avg_input_tokens": 2843.6,
+      "avg_output_tokens": 710.0,
+      "cost_per_resume_usd_cold": 0.01776,
+      "total_cost_120_usd_list": 2.131
+    },
+    "verification_ai_concurrent_s": {
+      "median": 3.03,
+      "p95": 3.599,
+      "avg_mini_input_tokens": 2466.0,
+      "avg_mini_output_tokens": 414.9,
+      "avg_nano_input_tokens": 681.5,
+      "avg_nano_output_tokens": 128.6,
+      "cost_per_resume_usd_cold": 0.00401,
+      "total_cost_120_usd_list": 0.4816
+    },
+    "scoring_and_4agent_panel_s": {
+      "median": 4.388,
+      "p95": 5.281,
+      "avg_input_tokens": 1221.2,
+      "avg_output_tokens": 372.1,
+      "cost_per_resume_usd_cold": 0.00259,
+      "total_cost_120_usd_list": 0.3108
+    },
+    "end_to_end_cold_s": {
+      "median": 15.138,
+      "p95": 16.615,
+      "cost_per_resume_usd_cold": 0.02436,
+      "total_cost_120_usd_list": 2.9235
+    },
+    "end_to_end_warm_cache_s": {
+      "median": 0.0024,
+      "p95": 0.0028,
+      "cost_per_resume_usd": 0.0
+    },
+    "latency_note": "Unqueued per-resume wall-clock stage latencies measured on stratified N=20 (4 concurrent slots, zero cross-resume queue wait); tokens, costs, accuracy, OCR, and warm cache measured on full N=120."
+  },
+  "total_benchmark_spend_usd_list": 3.051
+}

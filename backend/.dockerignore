@@ -7,9 +7,16 @@ __pycache__/
 .ruff_cache/
 .idea/
 .vscode/
+.git/
 .env
+.env.*
+!.env.example
 tests/
 var/
 *.db
 *.sqlite3
 *.dump
+*.sql
+*.pem
+*.key
+*.p12

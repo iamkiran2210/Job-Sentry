@@ -15,6 +15,19 @@ except ImportError:
 
 
 def _cfg_val(key: str, default: Optional[str] = None) -> Optional[str]:
+    try:
+        from app.ai_features.ai.settings import _company_ai_override
+
+        override = _company_ai_override.get()
+        if override is not None:
+            if key == "OPENAI_API_KEY":
+                return override.openai_api_key.get_secret_value() if override.openai_api_key else None
+            if key in {"GOOGLE_API_KEY", "GEMINI_API_KEY"}:
+                return override.google_api_key.get_secret_value() if override.google_api_key else None
+            if key == "ANTHROPIC_API_KEY":
+                return override.anthropic_api_key.get_secret_value() if override.anthropic_api_key else None
+    except Exception:  # noqa: BLE001
+        pass
     val = os.getenv(key)
     if val is not None:
         return val

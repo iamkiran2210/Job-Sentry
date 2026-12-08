@@ -41,16 +41,31 @@ class ResumeSettings(BaseSettings):
     # --- storage ---
     storage_backend: Literal["local", "s3"] = "local"
     local_storage_dir: str = "./var/resume_storage"
-    s3_bucket: str | None = None
-    s3_endpoint_url: str | None = None  # e.g. http://minio:9000
-    s3_region: str = "us-east-1"
-    s3_access_key_id: SecretStr | None = None
-    s3_secret_access_key: SecretStr | None = None
-    s3_force_path_style: bool = True
+    # Auto-fallback to Fly.io Tigris native env vars (`fly storage create`) when RESUMES_S3_* are unset.
+    s3_bucket: str | None = Field(default_factory=lambda: os.getenv("BUCKET_NAME") or None)
+    s3_endpoint_url: str | None = Field(
+        default_factory=lambda: os.getenv("AWS_ENDPOINT_URL_S3") or None
+    )
+    s3_region: str = Field(default_factory=lambda: os.getenv("AWS_REGION") or "us-east-1")
+    s3_access_key_id: SecretStr | None = Field(
+        default_factory=lambda: SecretStr(os.environ["AWS_ACCESS_KEY_ID"])
+        if os.getenv("AWS_ACCESS_KEY_ID")
+        else None
+    )
+    s3_secret_access_key: SecretStr | None = Field(
+        default_factory=lambda: SecretStr(os.environ["AWS_SECRET_ACCESS_KEY"])
+        if os.getenv("AWS_SECRET_ACCESS_KEY")
+        else None
+    )
+    # None = auto-detect ("virtual" for Fly.io Tigris, "path" for Blomp/Supabase/MinIO)
+    s3_force_path_style: bool | None = None
+    s3_key_prefix: str = ""  # optional folder prefix inside shared buckets (e.g., Blomp: job-sentry/resumes)
     s3_server_side_encryption: str | None = None  # "AES256" or "aws:kms"
 
     # --- celery / pipeline ---
-    celery_broker_url: str = "redis://localhost:6379/0"
+    celery_broker_url: str = Field(
+        default_factory=lambda: (os.getenv("REDIS_URL") or "redis://localhost:6379/0").strip()
+    )
     celery_queue: str = "resumes"
     task_max_attempts: int = 4
     task_retry_base_seconds: int = 30

@@ -15,10 +15,17 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public errors?: unknown,
-    public isPageUnload = false
+    public isPageUnload = false,
+    public isNetworkError = false
   ) {
     super(message);
   }
+}
+
+let connectivityHook: { onReachable: () => void; onUnreachable: () => void } | null = null;
+
+export function registerConnectivityHook(hook: { onReachable: () => void; onUnreachable: () => void }) {
+  connectivityHook = hook;
 }
 
 let pageUnloading = false;
@@ -91,24 +98,72 @@ async function tryRefresh(): Promise<boolean> {
   return refreshing;
 }
 
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function api<T>(path: string, init: RequestInit & { auth?: boolean } = {}): Promise<T> {
-  let res: Response;
-  try {
-    res = await raw(path, init);
-    if (res.status === 401 && init.auth !== false && (await tryRefresh())) res = await raw(path, init);
-  } catch {
-    if (pageUnloading) {
-      throw new ApiError(0, 'Page is reloading…', undefined, true);
+  const method = (init.method ?? 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' || method === 'HEAD' ? 3 : 1;
+  let res: Response | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      res = await raw(path, init);
+      if (res.status === 401 && init.auth !== false && (await tryRefresh())) {
+        res = await raw(path, init);
+      }
+      if (TRANSIENT_STATUSES.has(res.status) && attempt < maxAttempts && !pageUnloading) {
+        await sleep(600 * attempt);
+        continue;
+      }
+      connectivityHook?.onReachable();
+      break;
+    } catch {
+      if (pageUnloading) {
+        throw new ApiError(0, 'Page is reloading…', undefined, true, false);
+      }
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      if (!isOffline && attempt < maxAttempts) {
+        await sleep(600 * attempt);
+        continue;
+      }
+      connectivityHook?.onUnreachable();
+      throw new ApiError(
+        0,
+        isOffline
+          ? 'You appear to be offline. Waiting for internet connection to reconnect…'
+          : 'Cannot reach the server right now. Check your internet connection — we will retry automatically once reconnected.',
+        undefined,
+        false,
+        true
+      );
     }
-    throw new ApiError(0, 'Cannot reach the server. Check your connection and PUBLIC_API_BASE_URL.');
   }
+
+  if (!res) {
+    connectivityHook?.onUnreachable();
+    throw new ApiError(0, 'Cannot reach the server right now.', undefined, false, true);
+  }
+
   const body = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
   if (!res.ok || body?.success === false) {
     if (res.status === 401 && init.auth !== false) {
       tokens.clear();
-      if (typeof location !== 'undefined' && !location.pathname.startsWith('/login')) { toast.info('Your session has ended', 'Please sign in again.'); goto('/login'); }
+      if (typeof location !== 'undefined' && !location.pathname.startsWith('/login')) {
+        toast.info('Your session has ended', 'Please sign in again.');
+        goto('/login');
+      }
     }
-    throw new ApiError(res.status, body?.message ?? 'Request failed', body?.errors);
+    throw new ApiError(
+      res.status,
+      body?.message ?? 'Request failed',
+      body?.errors,
+      false,
+      TRANSIENT_STATUSES.has(res.status)
+    );
   }
   return (body?.data ?? (body as unknown)) as T;
 }
@@ -121,19 +176,41 @@ export function upload<T>(path: string, file: File, onProgress: (pct: number) =>
       xhr.open('POST', `${API_BASE_URL}${API_PREFIX}${path}`);
       if (accessToken) xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
-      xhr.onerror = () =>
+      xhr.onerror = () => {
+        if (pageUnloading) {
+          reject(new ApiError(0, 'Page is reloading…', undefined, true, false));
+          return;
+        }
+        connectivityHook?.onUnreachable();
+        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
         reject(
-          pageUnloading
-            ? new ApiError(0, 'Page is reloading…', undefined, true)
-            : new ApiError(0, 'Cannot reach the server.')
+          new ApiError(
+            0,
+            isOffline
+              ? 'You appear to be offline. Check your connection and retry.'
+              : 'Cannot reach the server.',
+            undefined,
+            false,
+            true
+          )
         );
+      };
       xhr.onabort = () =>
         reject(
           pageUnloading
-            ? new ApiError(0, 'Page is reloading…', undefined, true)
-            : new ApiError(0, 'Upload aborted.')
+            ? new ApiError(0, 'Page is reloading…', undefined, true, false)
+            : new ApiError(0, 'Upload aborted.', undefined, false, true)
         );
-      xhr.onload = () => { let body = null; try { body = JSON.parse(xhr.responseText); } catch { /* non-JSON */ } resolve({ status: xhr.status, body }); };
+      xhr.onload = () => {
+        connectivityHook?.onReachable();
+        let body = null;
+        try {
+          body = JSON.parse(xhr.responseText);
+        } catch {
+          /* non-JSON */
+        }
+        resolve({ status: xhr.status, body });
+      };
       const fd = new FormData();
       fd.append('files', file);
       xhr.send(fd);
@@ -148,6 +225,18 @@ export function upload<T>(path: string, file: File, onProgress: (pct: number) =>
 }
 
 /** Root-level health endpoints live outside /api/v1. */
-export async function health(path: '/health' | '/ready'): Promise<boolean> {
-  try { return (await fetch(`${API_BASE_URL}${path}`)).ok; } catch { return false; }
+export async function health(path: '/health' | '/ready', timeoutMs = 5000): Promise<boolean> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(`${API_BASE_URL}${path}`, {
+      cache: 'no-store',
+      signal: controller?.signal
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

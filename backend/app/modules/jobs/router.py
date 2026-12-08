@@ -292,22 +292,26 @@ async def extract_requirements(
     description = request.description or job.description
     if provider is None:
         raise AppException("Requirement extraction provider is not configured", status_code=503)
+    from app.ai_features.ai.settings import company_ai_context
+    from app.models.company import Company
+
+    company_obj = await db.get(Company, job.company_id) if job.company_id else None
     try:
-        if type(provider).__name__ not in {"_Provider", "AIRequirementProvider"}:
-            raw = await provider.extract_requirements(description)
-            if isinstance(raw, dict) and "requirements" in raw and "suggestions" not in raw:
-                raw = {**raw, "suggestions": raw["requirements"]}
-            validated = await JobsService.validate_extraction(raw)
-            return success_response(
-                validated.model_dump(mode="json"),
-                "Requirement suggestions generated for recruiter review",
-            )
-        output = await skill_build_workflow.run_async(description)
-        suggestions = RecommendationSchema.model_validate(output)
+        with company_ai_context(company_obj):
+            if type(provider).__name__ not in {"_Provider", "AIRequirementProvider"}:
+                raw = await provider.extract_requirements(description)
+                if isinstance(raw, dict) and "requirements" in raw and "suggestions" not in raw:
+                    raw = {**raw, "suggestions": raw["requirements"]}
+                validated = await JobsService.validate_extraction(raw)
+                return success_response(
+                    validated.model_dump(mode="json"),
+                    "Requirement suggestions generated for recruiter review",
+                )
+            output = await skill_build_workflow.run_async(description)
+            suggestions = RecommendationSchema.model_validate(output)
     except AppException:
         raise
     except Exception as exc:
-        traceback.print_exc()
         raise AppException(
             "Requirement extraction provider returned invalid output", status_code=502
         ) from exc

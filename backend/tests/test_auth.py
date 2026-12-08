@@ -30,16 +30,17 @@ async def test_register_success(client: AsyncClient, admin_headers):
 
 
 @pytest.mark.asyncio
-async def test_registration_requires_company_admin(client: AsyncClient, auth_headers):
+async def test_registration_allows_public_signup_as_recruiter_and_blocks_duplicates(client: AsyncClient, auth_headers):
     payload = {
         "name": "Recruiter Created",
         "email": "new-recruiter@example.com",
         "password": "StrongPassword123!",
     }
     anonymous = await client.post("/api/v1/auth/register", json=payload)
-    recruiter = await client.post("/api/v1/auth/register", json=payload, headers=auth_headers)
-    assert anonymous.status_code == 401
-    assert recruiter.status_code in {403, 404}
+    assert anonymous.status_code == 201
+    assert anonymous.json()["data"]["role"] == "recruiter"
+    duplicate = await client.post("/api/v1/auth/register", json=payload, headers=auth_headers)
+    assert duplicate.status_code == 409
 
 
 @pytest.mark.asyncio

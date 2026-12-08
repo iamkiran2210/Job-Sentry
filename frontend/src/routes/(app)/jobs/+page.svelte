@@ -8,18 +8,26 @@
   import type { Job } from '$lib/types/job';
 
   import * as Table from '$lib/components/ui/table';
-  import * as Select from '$lib/components/ui/select';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
-  import { Card, CardContent } from '$lib/components/ui/card';
   import { Alert, AlertTitle, AlertDescription } from '$lib/components/ui/alert';
-  import { Plus, Search, AlertCircle, RefreshCw } from '@lucide/svelte';
+  import {
+    Plus,
+    Search,
+    AlertCircle,
+    RefreshCw,
+    ArrowUpRight,
+    UploadCloud,
+    Briefcase
+  } from '@lucide/svelte';
+
+  const STATUS_TABS = ['all', 'active', 'draft', 'paused', 'closed', 'archived'] as const;
 
   let jobs = $state<Job[]>([]);
   let st = $state<'loading' | 'ready' | 'error'>('loading');
   let err = $state('');
   let q = $state('');
-  let status = $state('all');
+  let status = $state<(typeof STATUS_TABS)[number]>('all');
 
   async function load() {
     st = 'loading';
@@ -33,6 +41,12 @@
     }
   }
 
+  function pickStatus(next: (typeof STATUS_TABS)[number]) {
+    if (status === next) return;
+    status = next;
+    load();
+  }
+
   load();
 
   const shown = $derived(
@@ -40,49 +54,60 @@
       `${j.title} ${j.department ?? ''} ${j.location ?? ''}`.toLowerCase().includes(q.toLowerCase())
     )
   );
-
-  const NP = 'Not provided';
 </script>
 
-<div class="space-y-6">
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-    <div>
-      <h1 class="text-3xl font-bold tracking-tight text-foreground">Jobs</h1>
-      <p class="mt-1 text-sm text-muted-foreground">Manage active openings, requirements and hiring stages</p>
+<div class="mx-auto max-w-6xl space-y-6 pb-6">
+  <!-- Minimal Header -->
+  <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div class="space-y-1">
+      <p class="text-xs font-medium text-slate-500">Hiring workspace</p>
+      <h1 class="text-2xl font-semibold tracking-tight text-slate-900 sm:text-[28px]">Jobs</h1>
     </div>
-    <Button href="/jobs/new" class="font-medium shrink-0">
-      <Plus class="mr-1.5 size-4" /> Create job
-    </Button>
-  </div>
+    <div class="flex items-center gap-2.5">
+      <button
+        type="button"
+        onclick={load}
+        disabled={st === 'loading'}
+        aria-label="Refresh jobs"
+        class="inline-flex size-8 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 cursor-pointer"
+      >
+        <RefreshCw class="size-3.5 {st === 'loading' ? 'animate-spin' : ''}" />
+      </button>
+      <Button href="/jobs/new" size="sm" class="rounded-full px-4 font-medium shadow-none">
+        <Plus class="mr-1.5 size-3.5" /> New job
+      </Button>
+    </div>
+  </header>
 
-  <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-    <div class="relative w-full sm:w-72">
-      <Search class="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+  <!-- Unified Minimal Filter & Search Bar -->
+  <div class="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)] sm:flex-row sm:items-center sm:justify-between">
+    <div class="flex items-center gap-1 overflow-x-auto no-scrollbar" role="tablist" aria-label="Filter jobs by status">
+      {#each STATUS_TABS as s}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={status === s}
+          onclick={() => pickStatus(s)}
+          class={`rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            status === s
+              ? 'bg-slate-900 text-white'
+              : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          {s === 'all' ? 'All' : humanize(s)}
+        </button>
+      {/each}
+    </div>
+
+    <div class="relative w-full sm:w-64">
+      <Search class="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
       <Input
         type="search"
         aria-label="Search jobs"
-        placeholder="Search jobs by title, department…"
+        placeholder="Search title, team, location…"
         bind:value={q}
-        class="pl-9"
+        class="h-8 rounded-full border-slate-200/90 bg-slate-50/60 pl-8 text-xs focus-visible:bg-white"
       />
-    </div>
-
-    <div class="w-full sm:w-48">
-      <Select.Root
-        type="single"
-        bind:value={status}
-        onValueChange={() => load()}
-      >
-        <Select.Trigger aria-label="Filter by status" class="w-full">
-          {status === 'all' ? 'All statuses' : humanize(status)}
-        </Select.Trigger>
-        <Select.Content>
-          <Select.Item value="all">All statuses</Select.Item>
-          {#each ['draft', 'active', 'paused', 'closed', 'archived'] as s}
-            <Select.Item value={s}>{humanize(s)}</Select.Item>
-          {/each}
-        </Select.Content>
-      </Select.Root>
     </div>
   </div>
 
@@ -92,7 +117,7 @@
     <Alert variant="destructive">
       <AlertCircle class="size-4" />
       <AlertTitle>Error loading jobs</AlertTitle>
-      <AlertDescription class="flex items-center justify-between gap-4 mt-2">
+      <AlertDescription class="mt-2 flex items-center justify-between gap-4">
         <span>{err}</span>
         <Button variant="outline" size="sm" onclick={load} class="shrink-0">
           <RefreshCw class="mr-1.5 size-3.5" /> Retry
@@ -100,47 +125,84 @@
       </AlertDescription>
     </Alert>
   {:else if shown.length === 0}
-    <Card class="border-border bg-card">
-      <CardContent class="p-12 text-center text-sm text-muted-foreground">
-        {jobs.length ? 'No jobs match your filters.' : 'No jobs created yet. Post your first opening to get started.'}
-      </CardContent>
-    </Card>
+    <div class="rounded-2xl border border-slate-200/80 bg-white p-14 text-center space-y-3 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+      <div class="mx-auto flex size-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+        <Briefcase class="size-5" />
+      </div>
+      <p class="text-sm font-medium text-slate-900">
+        {jobs.length ? 'No jobs match your filters' : 'No jobs created yet'}
+      </p>
+      <p class="text-xs text-slate-500">
+        {jobs.length
+          ? 'Try clearing your search or selecting another status.'
+          : 'Create your first role to start uploading resumes and ranking applicants.'}
+      </p>
+      {#if !jobs.length}
+        <div class="pt-1">
+          <Button href="/jobs/new" size="sm" class="rounded-full px-4">
+            <Plus class="mr-1.5 size-3.5" /> Create your first job
+          </Button>
+        </div>
+      {/if}
+    </div>
   {:else}
-    <Card class="border-0 bg-card overflow-hidden shadow-sm">
-      <Table.Root>
-        <Table.Header>
-          <Table.Row>
-            <Table.Head class="text-left font-semibold text-foreground">Title</Table.Head>
-            <Table.Head class="text-left font-semibold text-foreground">Department</Table.Head>
-            <Table.Head class="text-left font-semibold text-foreground">Location</Table.Head>
-            <Table.Head class="text-center font-semibold text-foreground">Status</Table.Head>
-            <Table.Head class="text-right font-semibold text-foreground">Created</Table.Head>
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>
-          {#each shown as j (j.id)}
-            <Table.Row class="hover:bg-muted/30 transition-colors">
-              <Table.Cell class="text-left font-medium">
-                <a class="text-primary hover:underline font-semibold" href={`/jobs/${j.id}`}>
-                  {j.title}
-                </a>
-              </Table.Cell>
-              <Table.Cell class="text-left text-muted-foreground">
-                {j.department ?? NP}
-              </Table.Cell>
-              <Table.Cell class="text-left text-muted-foreground">
-                {j.location ? `${j.location} · ${humanize(j.work_mode)}` : `${NP} · ${humanize(j.work_mode)}`}
-              </Table.Cell>
-              <Table.Cell class="text-center">
-                <StatusBadge status={j.status} />
-              </Table.Cell>
-              <Table.Cell class="text-right text-muted-foreground text-sm tabular-nums">
-                {fmtDate(j.created_at)}
-              </Table.Cell>
+    <section class="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <div class="overflow-x-auto">
+        <Table.Root>
+          <Table.Header>
+            <Table.Row class="border-slate-100 bg-slate-50/60 hover:bg-slate-50/60">
+              <Table.Head class="px-6 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500">Role</Table.Head>
+              <Table.Head class="py-3 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500">Department</Table.Head>
+              <Table.Head class="py-3 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500">Location</Table.Head>
+              <Table.Head class="py-3 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">Status</Table.Head>
+              <Table.Head class="py-3 text-right text-[11px] font-medium uppercase tracking-wider text-slate-500">Created</Table.Head>
+              <Table.Head class="px-6 py-3 text-right text-[11px] font-medium uppercase tracking-wider text-slate-500">Quick actions</Table.Head>
             </Table.Row>
-          {/each}
-        </Table.Body>
-      </Table.Root>
-    </Card>
+          </Table.Header>
+          <Table.Body>
+            {#each shown as j (j.id)}
+              <Table.Row class="border-slate-100 transition-colors hover:bg-slate-50/60">
+                <Table.Cell class="px-6 py-3.5 text-left font-medium">
+                  <a class="font-semibold text-slate-900 hover:text-primary transition-colors" href={`/jobs/${j.id}`}>
+                    {j.title}
+                  </a>
+                </Table.Cell>
+                <Table.Cell class="py-3.5 text-left text-xs text-slate-600">
+                  {j.department || '—'}
+                </Table.Cell>
+                <Table.Cell class="py-3.5 text-left text-xs text-slate-600">
+                  {j.location ? `${j.location} · ${humanize(j.work_mode)}` : humanize(j.work_mode)}
+                </Table.Cell>
+                <Table.Cell class="py-3.5 text-center">
+                  <StatusBadge status={j.status} />
+                </Table.Cell>
+                <Table.Cell class="py-3.5 text-right text-xs text-slate-500 tabular-nums">
+                  {fmtDate(j.created_at)}
+                </Table.Cell>
+                <Table.Cell class="px-6 py-3.5 text-right">
+                  <div class="inline-flex items-center gap-3 text-xs">
+                    <a
+                      href={`/jobs/${j.id}/upload`}
+                      class="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-slate-900 transition-colors"
+                      title="Upload resumes"
+                    >
+                      <UploadCloud class="size-3.5" />
+                      <span class="hidden md:inline">Upload</span>
+                    </a>
+                    <a
+                      href={`/jobs/${j.id}/applicants`}
+                      class="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                    >
+                      Rankings
+                      <ArrowUpRight class="size-3.5" />
+                    </a>
+                  </div>
+                </Table.Cell>
+              </Table.Row>
+            {/each}
+          </Table.Body>
+        </Table.Root>
+      </div>
+    </section>
   {/if}
 </div>

@@ -7,6 +7,7 @@ If your project already has a Celery app, import `tasks` from it instead and dro
 from __future__ import annotations
 
 import socket
+import ssl
 import threading
 import time
 
@@ -17,12 +18,21 @@ from .config import get_settings
 
 _cfg = get_settings()
 
+def build_broker_ssl_options(broker_url: str) -> dict | None:
+    """Return Celery broker_use_ssl config when connecting to TLS Redis (rediss://)."""
+    if not (broker_url or "").strip().lower().startswith("rediss://"):
+        return None
+    return {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+
+
+_broker_ssl = build_broker_ssl_options(_cfg.celery_broker_url)
+
 celery_app = Celery(
     "job_sentry_resumes",
     broker=_cfg.celery_broker_url,
     include=["app.ai_features.resumes.tasks"],
 )
-celery_app.conf.update(
+_celery_conf = dict(
     task_serializer="json",
     accept_content=["json"],
     task_ignore_result=True,
@@ -49,6 +59,10 @@ celery_app.conf.update(
     beat_schedule={"resumes-requeue-stuck": {"task": "resumes.requeue_stuck", "schedule": 300.0}},
     timezone="UTC",
 )
+if _broker_ssl is not None:
+    _celery_conf["broker_use_ssl"] = _broker_ssl
+
+celery_app.conf.update(**_celery_conf)
 
 
 @worker_ready.connect

@@ -1,8 +1,16 @@
 import { goto } from '$app/navigation';
 import { toast } from './toast.svelte';
+import { networkStatus } from './network.svelte';
 import { ApiError, isPageUnloading } from '$lib/services/api-client';
 import { resumeStatus } from '$lib/services/resumes';
-import { getRankingHistory, runRanking } from '$lib/services/applications';
+import {
+  getRankingHistory,
+  notifyCandidate,
+  notifyJobCandidates,
+  runRanking,
+  verifyApplication,
+  type RunOptions
+} from '$lib/services/applications';
 
 export type PipelineStage =
   | 'uploading'
@@ -10,6 +18,7 @@ export type PipelineStage =
   | 'verifying'
   | 'ranking'
   | 'notifying'
+  | 'waiting_connection'
   | 'completed'
   | 'failed';
 
@@ -21,6 +30,20 @@ export type PipelineKind =
   | 'individual'
   | 'verify'
   | 'notify';
+
+export type RetryPayload =
+  | { type: 'rank'; jobId: string; options?: RunOptions }
+  | { type: 'verify'; applicationId: string }
+  | {
+      type: 'notify';
+      applicationId: string;
+      payload?: { outcome?: 'shortlisted' | 'rejected'; feedback?: string; include_score?: boolean };
+    }
+  | {
+      type: 'notify_job';
+      jobId: string;
+      applicationIds?: string[];
+    };
 
 export interface PipelineJobTask {
   id: string;
@@ -40,13 +63,14 @@ export interface PipelineJobTask {
   doneFiles?: number;
   verifiedCount?: number;
   runCountBefore?: number;
+  retryPayload?: RetryPayload;
   startedAt: number;
   updatedAt: number;
   finishedAt?: number;
 }
 
 const STORAGE_KEY = 'js_pipeline_tasks_v1';
-const ACTIVE_TTL_MS = 15 * 60 * 1000;
+const ACTIVE_TTL_MS = 20 * 60 * 1000;
 const FINISHED_TTL_MS = 90 * 1000;
 
 const STAGE_LABEL: Record<PipelineStage, string> = {
@@ -55,6 +79,7 @@ const STAGE_LABEL: Record<PipelineStage, string> = {
   verifying: 'Verifying',
   ranking: 'Ranking',
   notifying: 'Notifying',
+  waiting_connection: 'Waiting for connection',
   completed: 'Completed',
   failed: 'Failed'
 };
@@ -77,6 +102,13 @@ function canUseStorage(): boolean {
   }
 }
 
+export function isNetworkIssue(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return !err.isPageUnload && (err.isNetworkError || err.status === 0);
+  }
+  return typeof navigator !== 'undefined' && !navigator.onLine;
+}
+
 class PipelineProgressStore {
   tasks = $state<PipelineJobTask[]>([]);
   /** Reactive counter bumped whenever a job finishes so open pages (e.g. Ranking) auto-refresh. */
@@ -84,7 +116,9 @@ class PipelineProgressStore {
 
   private timers = new Map<string, ReturnType<typeof setInterval>>();
   private dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private retryingIds = new Set<string>();
   private hydrated = false;
+  private reconnectBound = false;
 
   private persist() {
     if (!canUseStorage()) return;
@@ -112,11 +146,49 @@ class PipelineProgressStore {
     }
   }
 
+  private bindReconnect() {
+    if (this.reconnectBound) return;
+    this.reconnectBound = true;
+    networkStatus.init();
+    networkStatus.onReconnect(() => {
+      this.handleConnectionRestored();
+    });
+  }
+
+  /** Automatically resumes paused/waiting tasks as soon as internet connectivity is restored. */
+  handleConnectionRestored() {
+    for (const task of [...this.tasks]) {
+      if (task.stage === 'completed' || task.stage === 'failed') continue;
+      if (task.stage === 'waiting_connection') {
+        const hasPendingResumes =
+          !!task.resumeIds?.length &&
+          (task.completedResumeIds?.length ?? 0) + (task.failedResumeIds?.length ?? 0) <
+            Math.max(task.totalFiles ?? task.resumeIds.length, task.resumeIds.length);
+        if (hasPendingResumes) {
+          task.stage = 'analyzing';
+          task.detail = 'Back online — resuming resume analysis tracking…';
+          task.updatedAt = Date.now();
+          this.persist();
+          this.startResumePolling(task.id);
+        } else if (task.retryPayload) {
+          void this.retryTask(task.id, { checkServerFirst: true });
+        } else {
+          task.stage = 'ranking';
+          task.detail = 'Back online — checking latest ranking status…';
+          task.updatedAt = Date.now();
+          this.persist();
+          this.reconcileInFlightRanking(task.id);
+        }
+      }
+    }
+  }
+
   /**
    * Restores active/recent pipeline tasks from localStorage after a full page refresh
    * and seamlessly resumes polling backend resume/ranking status.
    */
   hydrateAndResume() {
+    this.bindReconnect();
     if (this.hydrated || !canUseStorage()) return;
     this.hydrated = true;
 
@@ -146,6 +218,13 @@ class PipelineProgressStore {
         const remaining = Math.max(2500, 8000 - (now - (task.finishedAt ?? now)));
         const dt = setTimeout(() => this.dismiss(task.id), remaining);
         this.dismissTimers.set(task.id, dt);
+        continue;
+      }
+
+      if (task.stage === 'waiting_connection') {
+        if (networkStatus.isConnected) {
+          void this.retryTask(task.id, { checkServerFirst: true });
+        }
         continue;
       }
 
@@ -196,8 +275,10 @@ class PipelineProgressStore {
     autoRank?: boolean;
     totalFiles?: number;
     runCountBefore?: number;
+    retryPayload?: RetryPayload;
     notify?: boolean;
   }): string {
+    this.bindReconnect();
     for (const existing of this.tasks) {
       if (existing.jobId === opts.jobId) {
         this.clearTimers(existing.id);
@@ -223,6 +304,7 @@ class PipelineProgressStore {
       totalFiles: opts.totalFiles,
       doneFiles: 0,
       runCountBefore: opts.runCountBefore,
+      retryPayload: opts.retryPayload,
       startedAt: now,
       updatedAt: now
     };
@@ -233,6 +315,246 @@ class PipelineProgressStore {
       toast.info(`${task.jobName} · ${STAGE_LABEL[task.stage]}`, task.detail, { duration: 3000 });
     }
     return id;
+  }
+
+  /** Pauses a task cleanly on internet/server outage so it auto-resumes & re-runs once back online. */
+  pauseForConnection(id: string, detail?: string) {
+    if (isPageUnloading()) return;
+    this.clearTimers(id);
+    const task = this.tasks.find((t) => t.id === id);
+    if (!task || task.stage === 'completed') return;
+    task.stage = 'waiting_connection';
+    task.detail =
+      detail ??
+      (task.retryPayload
+        ? 'Connection lost — will automatically reconnect and re-run once back online.'
+        : 'Connection lost — waiting for internet to resume tracking.');
+    task.updatedAt = Date.now();
+    this.persist();
+    networkStatus.markUnreachable();
+  }
+
+  /**
+   * Re-runs or resumes a paused/failed task (triggered automatically when internet returns
+   * OR manually when the user clicks "Retry now" on the progress bar).
+   */
+  async retryTask(id: string, opts: { checkServerFirst?: boolean } = {}) {
+    if (this.retryingIds.has(id)) return;
+    const task = this.tasks.find((t) => t.id === id);
+    if (!task || task.stage === 'completed') return;
+
+    if (!networkStatus.isConnected) {
+      const ok = await networkStatus.checkNow(false);
+      if (!ok) return;
+    }
+
+    const hasPendingResumes =
+      !!task.resumeIds?.length &&
+      (task.completedResumeIds?.length ?? 0) + (task.failedResumeIds?.length ?? 0) <
+        Math.max(task.totalFiles ?? task.resumeIds.length, task.resumeIds.length);
+    if (hasPendingResumes) {
+      task.stage = 'analyzing';
+      task.detail = 'Resuming resume analysis tracking…';
+      task.updatedAt = Date.now();
+      this.persist();
+      this.startResumePolling(id);
+      return;
+    }
+
+    const payload = task.retryPayload;
+    if (!payload) {
+      task.stage = 'ranking';
+      task.detail = 'Checking latest server status…';
+      task.updatedAt = Date.now();
+      this.persist();
+      this.reconcileInFlightRanking(id);
+      return;
+    }
+
+    this.retryingIds.add(id);
+    try {
+      if (payload.type === 'rank') {
+        // Before issuing a fresh POST /rank after reconnect, check if the server already completed it!
+        if (opts.checkServerFirst) {
+          try {
+            const hist = await getRankingHistory(task.jobId);
+            const latest = hist[0];
+            const latestTs = latest?.created_at ?? latest?.executed_at;
+            const latestMs = latestTs ? Date.parse(latestTs) : 0;
+            const countIncreased =
+              typeof task.runCountBefore === 'number' && hist.length > task.runCountBefore;
+            const newerTimestamp = latestMs > 0 && latestMs >= task.startedAt - 2000;
+            if (countIncreased || newerTimestamp) {
+              this.complete(id, 'Ranking completed while reconnecting — scores are up to date.', {
+                title: `Ranking complete · ${task.jobName}`
+              });
+              return;
+            }
+          } catch (checkErr) {
+            if (isPageUnloading()) return;
+            if (isNetworkIssue(checkErr)) {
+              this.pauseForConnection(id);
+              return;
+            }
+          }
+        }
+
+        const runOpts = payload.options ?? {};
+        task.stage = 'verifying';
+        task.progress = Math.max(task.progress, 32);
+        task.detail = 'Reconnected — running ranking now…';
+        task.updatedAt = Date.now();
+        this.persist();
+        this.simulateRankingPhases(id, {
+          includesVerify: runOpts.forceVerify || !runOpts.force,
+          includeNotify: !!runOpts.autoApplyDecisions,
+          isRerun: !!runOpts.force,
+          subject: task.subject
+        });
+
+        try {
+          const res = await runRanking(payload.jobId, runOpts);
+          const verifiedCount = typeof res?.verified_count === 'number' ? res.verified_count : 0;
+          const autoApplied = typeof res?.auto_applied_count === 'number' ? res.auto_applied_count : 0;
+          const notifSent = typeof res?.notifications_sent === 'number' ? res.notifications_sent : 0;
+          const notifFailed = typeof res?.notifications_failed === 'number' ? res.notifications_failed : 0;
+          const notifResults = Array.isArray(res?.notification_results)
+            ? (res.notification_results as { channel?: string; reason?: string }[])
+            : [];
+          if (verifiedCount > 0) {
+            toast.info(
+              `${task.jobName} · Verified`,
+              `Completed verification checks for ${verifiedCount} applicant${verifiedCount === 1 ? '' : 's'}.`
+            );
+          }
+          if (notifFailed > 0) {
+            const firstErr =
+              notifResults.find((n) => n.channel === 'sendpulse_failed' || n.channel === 'smtp_failed')
+                ?.reason ?? 'Check SendPulse settings in backend/.env.';
+            this.fail(
+              id,
+              `Auto-applied ${autoApplied} decision(s), but ${notifFailed} email(s) failed: ${firstErr}`,
+              `${task.jobName} · Email notification issue`
+            );
+            return;
+          }
+          const parts = ['Ranking completed after reconnection.'];
+          if (verifiedCount > 0) parts.push(`Verified ${verifiedCount} applicant(s).`);
+          if (notifSent > 0) parts.push(`Emailed ${notifSent} candidate(s).`);
+          this.complete(id, parts.join(' '), {
+            title: `Ranking complete · ${task.jobName}`,
+            verifiedCount
+          });
+        } catch (err) {
+          if (isPageUnloading()) return;
+          if (isNetworkIssue(err)) {
+            this.pauseForConnection(id);
+            return;
+          }
+          const msg = err instanceof ApiError ? err.message : 'Ranking failed';
+          this.fail(id, msg, `${task.jobName} · Ranking failed`);
+        }
+      } else if (payload.type === 'verify') {
+        this.transition(id, 'verifying', `Reconnected — verifying ${task.subject ?? 'applicant'}…`, 45);
+        try {
+          await verifyApplication(payload.applicationId);
+          this.complete(id, `Verification checks completed for ${task.subject ?? 'applicant'}.`, {
+            title: `Verified · ${task.jobName}`,
+            verifiedCount: 1
+          });
+        } catch (err) {
+          if (isPageUnloading()) return;
+          if (isNetworkIssue(err)) {
+            this.pauseForConnection(id);
+            return;
+          }
+          this.fail(
+            id,
+            err instanceof ApiError ? err.message : 'Verification failed',
+            `${task.jobName} · Verification failed`
+          );
+        }
+      } else if (payload.type === 'notify_job') {
+        this.transition(id, 'notifying', 'Reconnected — sending shortlisted & rejected status emails…', 55);
+        try {
+          const res = await notifyJobCandidates(payload.jobId, {
+            application_ids: payload.applicationIds,
+            statuses: ['shortlisted', 'rejected']
+          });
+          if (res.total_targeted === 0) {
+            this.complete(id, 'No shortlisted or rejected candidates found to notify.', {
+              title: `Notifications · ${task.jobName}`
+            });
+          } else if (res.notifications_failed > 0) {
+            const firstErr =
+              res.notification_results.find(
+                (n) => n.channel === 'sendpulse_failed' || n.channel === 'smtp_failed'
+              )?.reason ?? 'Check SendPulse settings.';
+            this.fail(
+              id,
+              `Sent ${res.notifications_sent} of ${res.total_targeted} email(s); ${res.notifications_failed} failed: ${firstErr}`,
+              `${task.jobName} · Email notification issue`
+            );
+          } else {
+            const parts = [
+              `Sent ${res.notifications_sent} status email${res.notifications_sent === 1 ? '' : 's'} (${res.shortlisted_targeted} shortlisted, ${res.rejected_targeted} rejected).`
+            ];
+            if (res.notifications_skipped > 0) {
+              parts.push(`${res.notifications_skipped} skipped (missing or invalid email).`);
+            }
+            this.complete(id, parts.join(' '), {
+              title: `Notifications sent · ${task.jobName}`
+            });
+          }
+        } catch (err) {
+          if (isPageUnloading()) return;
+          if (isNetworkIssue(err)) {
+            this.pauseForConnection(id);
+            return;
+          }
+          this.fail(
+            id,
+            err instanceof ApiError ? err.message : 'Could not notify candidates',
+            `${task.jobName} · Notification failed`
+          );
+        }
+      } else if (payload.type === 'notify') {
+        this.transition(id, 'notifying', `Reconnected — sending email to ${task.subject ?? 'candidate'}…`, 55);
+        try {
+          const res = await notifyCandidate(payload.applicationId, payload.payload);
+          if (res.delivered) {
+            this.complete(
+              id,
+              `Email delivered to ${res.recipient ?? task.subject ?? 'candidate'} (${res.subject}).`,
+              { title: `Notification sent · ${task.jobName}` }
+            );
+          } else if (
+            res.channel === 'sendpulse_failed' ||
+            res.channel === 'smtp_failed' ||
+            res.channel === 'skipped'
+          ) {
+            this.fail(id, res.reason, `${task.jobName} · Candidate email not sent`);
+          } else {
+            this.complete(id, `Recorded in Audit Outbox (${res.subject}) — ${res.reason}`, {
+              title: `Notification logged · ${task.jobName}`
+            });
+          }
+        } catch (err) {
+          if (isPageUnloading()) return;
+          if (isNetworkIssue(err)) {
+            this.pauseForConnection(id);
+            return;
+          }
+          this.fail(
+            id,
+            err instanceof ApiError ? err.message : 'Could not notify candidate',
+            `${task.jobName} · Notification failed`
+          );
+        }
+      }
+    } finally {
+      this.retryingIds.delete(id);
+    }
   }
 
   /** Attaches an uploaded resume ID to an active task and ensures background polling survives refresh/navigation. */
@@ -262,10 +584,15 @@ class PipelineProgressStore {
     this.clearTimers(id);
     const pollTick = async () => {
       const task = this.tasks.find((t) => t.id === id);
-      if (!task || task.stage === 'completed' || task.stage === 'failed') {
+      if (!task || task.stage === 'completed' || task.stage === 'failed' || task.stage === 'waiting_connection') {
         this.clearTimers(id);
         return;
       }
+      if (!networkStatus.isConnected) {
+        this.pauseForConnection(id, 'Connection lost — waiting to resume resume-analysis tracking…');
+        return;
+      }
+
       const allIds = task.resumeIds ?? [];
       if (allIds.length === 0) return;
 
@@ -275,6 +602,7 @@ class PipelineProgressStore {
 
       let newlyCompleted = 0;
       let newlyFailed = 0;
+      let networkErrors = 0;
 
       for (const rid of pending) {
         try {
@@ -287,9 +615,14 @@ class PipelineProgressStore {
             failSet.add(rid);
             newlyFailed += 1;
           }
-        } catch {
-          /* transient network/poll error; retry next tick */
+        } catch (err) {
+          if (isNetworkIssue(err)) networkErrors += 1;
         }
+      }
+
+      if (pending.length > 0 && networkErrors === pending.length) {
+        this.pauseForConnection(id, 'Connection lost — waiting to resume resume-analysis tracking…');
+        return;
       }
 
       task.completedResumeIds = [...doneSet];
@@ -330,7 +663,7 @@ class PipelineProgressStore {
       }
 
       if (task.autoRank) {
-        // Automatically run verification + ranking right from the global store!
+        task.retryPayload = { type: 'rank', jobId: task.jobId, options: {} };
         this.transition(id, 'verifying', 'Verifying candidate links & scoring applicants…', 66, {
           notify: true
         });
@@ -351,6 +684,13 @@ class PipelineProgressStore {
           );
         } catch (err) {
           if (isPageUnloading() || (err instanceof ApiError && err.isPageUnload)) {
+            return;
+          }
+          if (isNetworkIssue(err)) {
+            this.pauseForConnection(
+              id,
+              'Connection lost before auto-ranking finished — will automatically re-run when back online.'
+            );
             return;
           }
           const msg = err instanceof Error ? err.message : 'Auto-ranking failed';
@@ -376,11 +716,14 @@ class PipelineProgressStore {
     let checks = 0;
     const tick = async () => {
       const task = this.tasks.find((t) => t.id === id);
-      if (!task || task.stage === 'completed' || task.stage === 'failed') {
+      if (!task || task.stage === 'completed' || task.stage === 'failed' || task.stage === 'waiting_connection') {
         this.clearTimers(id);
         return;
       }
-      checks += 1;
+      if (!networkStatus.isConnected) {
+        this.pauseForConnection(id, 'Connection lost while checking ranking — will reconnect automatically.');
+        return;
+      }
       try {
         const hist = await getRankingHistory(task.jobId);
         const latest = hist[0];
@@ -396,8 +739,14 @@ class PipelineProgressStore {
           });
           return;
         }
-      } catch {
-        /* ignore transient errors */
+        checks += 1;
+      } catch (err) {
+        if (isPageUnloading()) return;
+        if (isNetworkIssue(err)) {
+          this.pauseForConnection(id, 'Connection lost while checking ranking — will reconnect automatically.');
+          return;
+        }
+        checks += 1;
       }
 
       if (task.stage === 'analyzing') {
@@ -412,9 +761,14 @@ class PipelineProgressStore {
       this.persist();
 
       if (checks >= 35) {
-        this.complete(id, 'Latest ranking data is ready to view.', {
-          title: `Updated · ${task.jobName}`
-        });
+        if (task.retryPayload) {
+          this.clearTimers(id);
+          void this.retryTask(id, { checkServerFirst: false });
+        } else {
+          this.complete(id, 'Latest ranking data is ready to view.', {
+            title: `Updated · ${task.jobName}`
+          });
+        }
       }
     };
 
@@ -435,7 +789,12 @@ class PipelineProgressStore {
     let step = 0;
     const timer = setInterval(() => {
       const task = this.tasks.find((t) => t.id === id);
-      if (!task || task.stage === 'completed' || task.stage === 'failed') {
+      if (
+        !task ||
+        task.stage === 'completed' ||
+        task.stage === 'failed' ||
+        task.stage === 'waiting_connection'
+      ) {
         this.clearTimers(id);
         return;
       }
@@ -563,9 +922,19 @@ class PipelineProgressStore {
     task.finishedAt = now;
     this.persist();
 
-    toast.error(title ?? `${task.jobName} · Process failed`, detail);
+    toast.error(title ?? `${task.jobName} · Process failed`, detail, {
+      action: task.retryPayload
+        ? {
+            label: 'Retry',
+            onClick: () => {
+              void this.retryTask(id);
+            }
+          }
+        : undefined
+    });
 
-    const dt = setTimeout(() => this.dismiss(id), 12000);
+    // Keep retryable failures visible longer so user can click Retry
+    const dt = setTimeout(() => this.dismiss(id), task.retryPayload ? 25000 : 12000);
     this.dismissTimers.set(id, dt);
   }
 

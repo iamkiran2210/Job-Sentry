@@ -54,7 +54,16 @@ async def check_migration() -> None:
 
 
 async def check_storage() -> None:
-    storage = Path(get_resume_settings().local_storage_dir)
+    cfg = get_resume_settings()
+    if cfg.storage_backend == "s3":
+        from app.ai_features.resumes.storage import get_storage
+
+        storage_backend = get_storage()
+        check_fn = getattr(storage_backend, "check_health", None)
+        if callable(check_fn):
+            await asyncio.wait_for(asyncio.to_thread(check_fn), timeout=4)
+        return
+    storage = Path(cfg.local_storage_dir)
     if not storage.is_dir():
         raise OSError("storage directory is unavailable")
     with tempfile.NamedTemporaryFile(dir=storage, prefix=".ready-", delete=True):

@@ -1173,40 +1173,43 @@ class CandidateIntelligenceService:
                 app_obj = apps_by_id.get(item["application_id"])
                 dec_obj = item.get("decision") or {}
                 t_outcome = dec_obj.get("threshold_outcome")
-                if app_obj is None or app_obj.status == "withdrawn" or t_outcome not in {"accept", "reject"}:
+                if app_obj is None or app_obj.status == "withdrawn":
                     continue
-                new_status = "shortlisted" if t_outcome == "accept" else "rejected"
-                status_changed = app_obj.status != new_status
-                if status_changed:
-                    old_status = app_obj.status
-                    app_obj.status = new_status
-                    item["status"] = new_status
-                    score_val = item.get("score")
-                    score_str = f"{round(float(score_val))}%" if score_val is not None else "N/A"
-                    reason_text = (
-                        f"Auto-decision by {dec_obj.get('agent_name', active_decision_agent)} "
-                        f"(score {score_str} vs threshold {eff_threshold:.0f}% -> {t_outcome}): "
-                        f"{dec_obj.get('summary', '')}"
-                    )[:500]
-                    db.add(
-                        ApplicationStatusHistory(
-                            application_id=app_obj.id,
-                            job_id=job.id,
-                            company_id=job.company_id,
-                            from_status=old_status,
-                            to_status=new_status,
-                            actor_type="user",
-                            actor_user_id=user_id,
-                            reason=reason_text,
+                if t_outcome in {"accept", "reject"}:
+                    new_status = "shortlisted" if t_outcome == "accept" else "rejected"
+                    status_changed = app_obj.status != new_status
+                    if status_changed:
+                        old_status = app_obj.status
+                        app_obj.status = new_status
+                        item["status"] = new_status
+                        score_val = item.get("score")
+                        score_str = f"{round(float(score_val))}%" if score_val is not None else "N/A"
+                        reason_text = (
+                            f"Auto-decision by {dec_obj.get('agent_name', active_decision_agent)} "
+                            f"(score {score_str} vs threshold {eff_threshold:.0f}% -> {t_outcome}): "
+                            f"{dec_obj.get('summary', '')}"
+                        )[:500]
+                        db.add(
+                            ApplicationStatusHistory(
+                                application_id=app_obj.id,
+                                job_id=job.id,
+                                company_id=job.company_id,
+                                from_status=old_status,
+                                to_status=new_status,
+                                actor_type="user",
+                                actor_user_id=user_id,
+                                reason=reason_text,
+                            )
                         )
-                    )
-                    auto_applied_count += 1
-
-                # Always notify when auto-apply is explicitly requested and either status changed,
-                # force_rescore was requested, or specific individual(s) were targeted.
-                should_notify = status_changed or bool(filters.get("force_rescore", False)) or requested_ids is not None
-                if not should_notify:
+                        auto_applied_count += 1
+                elif app_obj.status in {"shortlisted", "rejected"}:
+                    # Preserve already-decided shortlisted/rejected status and still notify the candidate.
+                    new_status = app_obj.status
+                else:
                     continue
+
+                # Always notify every targeted applicant whose final status is shortlisted or rejected
+                # whenever auto_apply_decisions is explicitly enabled.
 
                 # Resolve email & name from Candidate record OR fallback to ExtractedProfile contact
                 cand = await db.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
@@ -1251,23 +1254,46 @@ class CandidateIntelligenceService:
                 )
 
             if pending_notifications:
+                from app.models.company import Company
+
+                company_row = await db.get(Company, job.company_id) if job.company_id else None
+                company_name = company_row.name if company_row else None
+                notif_sem = asyncio.Semaphore(3)
+
+                async def _send_one(
+                    recip_email: str | None,
+                    cand_name: str | None,
+                    new_status: str,
+                ) -> dict:
+                    async with notif_sem:
+                        try:
+                            return await send_candidate_notification(
+                                recipient_email=recip_email,
+                                candidate_name=cand_name,
+                                job_title=job.title,
+                                company_name=company_name,
+                                company=company_row,
+                                outcome=new_status,
+                                include_score=False,
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            return {
+                                "delivered": False,
+                                "channel": "sendpulse_failed",
+                                "reason": f"Unexpected notification error ({type(exc).__name__})",
+                                "recipient": recip_email,
+                            }
+
                 notif_outputs = await asyncio.gather(
                     *(
-                        send_candidate_notification(
-                            recipient_email=recip_email,
-                            candidate_name=cand_name,
-                            job_title=job.title,
-                            outcome=new_status,
-                            score=score_val,
-                            feedback=summary_txt,
-                        )
-                        for _, recip_email, cand_name, new_status, score_val, summary_txt in pending_notifications
+                        _send_one(recip_email, cand_name, new_status)
+                        for _, recip_email, cand_name, new_status, _score_val, _summary_txt in pending_notifications
                     )
                 )
                 for (app_id_str, _, _, new_status, _, _), nres in zip(pending_notifications, notif_outputs):
                     if nres.get("delivered"):
                         notifications_sent += 1
-                    elif nres.get("channel") == "smtp_failed":
+                    elif nres.get("channel") in {"sendpulse_failed", "smtp_failed"}:
                         notifications_failed += 1
                     notification_results.append(
                         {

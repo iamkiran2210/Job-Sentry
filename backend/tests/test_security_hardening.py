@@ -75,10 +75,15 @@ def test_only_documented_auth_and_liveness_routes_are_public():
     from app.main import app
 
     public_paths = {
+        "/",
         "/health",
         "/ready",
+        "/api/v1/auth/register",
         "/api/v1/auth/login",
         "/api/v1/auth/refresh",
+        "/api/v1/auth/sign/google",
+        "/api/v1/auth/google/config",
+        "/api/v1/billing/webhook",
     }
     schema = app.openapi()
     missing_security = sorted(

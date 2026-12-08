@@ -95,6 +95,33 @@ export const notifyCandidate = (
     preview: string;
     sent_at: string;
   }>(`/applications/${appId}/notify`, { method: 'POST', body: JSON.stringify(payload) });
+
+export const notifyJobCandidates = (
+  jobId: string,
+  payload: {
+    application_ids?: string[];
+    statuses?: ('shortlisted' | 'rejected')[];
+    feedback?: string;
+  } = {}
+) =>
+  api<{
+    job_id: string;
+    total_targeted: number;
+    shortlisted_targeted: number;
+    rejected_targeted: number;
+    notifications_sent: number;
+    notifications_failed: number;
+    notifications_skipped: number;
+    notification_results: {
+      application_id: string;
+      candidate_name?: string | null;
+      recipient?: string | null;
+      outcome: string;
+      delivered: boolean;
+      channel?: string;
+      reason?: string;
+    }[];
+  }>(`/jobs/${jobId}/notify`, { method: 'POST', body: JSON.stringify(payload) });
 export const setStatus = (appId: string, status: AppStatus, reason?: string) =>
   api<unknown>(`/applications/${appId}/status`, { method: 'PATCH', headers: { 'X-Request-ID': crypto.randomUUID() }, body: JSON.stringify({ status, reason: reason || null }) });
 export const deleteApplication = async (appId: string) => {

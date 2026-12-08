@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { login, loginWithGoogle } from '$lib/services/auth';
+  import { login, loginWithGoogle, getGoogleAuthConfig } from '$lib/services/auth';
   import { toastError } from '$lib/errors';
   import { toast } from '$lib/stores/toast.svelte';
   import { GOOGLE_CLIENT_ID } from '$lib/config';
@@ -25,6 +26,14 @@
 
   let showPassword = $state(false);
   let pending = $state(false);
+  let googleClientId = $state(GOOGLE_CLIENT_ID.trim());
+
+  onMount(async () => {
+    const cfg = await getGoogleAuthConfig(GOOGLE_CLIENT_ID);
+    if (cfg.enabled && cfg.client_id) {
+      googleClientId = cfg.client_id;
+    }
+  });
 
   const adapter = (zod as any)(loginSchema);
   const form = superForm<LoginForm>(defaults({ email: '', password: '' }, adapter), {
@@ -91,9 +100,11 @@
         <p class="text-sm text-muted-foreground">Sign in to your recruiter account to continue</p>
       </div>
 
-      {#if GOOGLE_CLIENT_ID}
+      {#if googleClientId}
         <div class="space-y-4">
           <GoogleButton
+            clientId={googleClientId}
+            text="signin_with"
             onCredential={(t) => runGoogle(t)}
             onError={(m) => toast.error('Google sign-in failed', m)}
           />

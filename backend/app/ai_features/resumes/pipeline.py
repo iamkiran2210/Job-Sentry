@@ -346,7 +346,16 @@ async def _run_stages(
                 _set_status(r, ResumeStatus.ANALYZING)
 
     if not have_data:  # ---- stage 2: LLM extraction + validation + grounding
-        result = await llm.extract_profile(resume_text=text)
+        from app.ai_features.ai.settings import company_ai_context
+        from app.models.company import Company
+
+        company_obj = None
+        async with factory() as s:
+            r_row = await s.get(Resume, claim.resume_id)
+            if r_row is not None and r_row.company_id is not None:
+                company_obj = await s.get(Company, r_row.company_id)
+        with company_ai_context(company_obj):
+            result = await llm.extract_profile(resume_text=text)
         try:
             validated = ExtractedProfileData.model_validate(result.data)
         except ValidationError:

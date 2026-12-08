@@ -150,83 +150,90 @@
     </AlertDescription>
   </Alert>
 {:else if job}
-  <div class="space-y-6">
-    <!-- Header Section -->
-    <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-      <div class="space-y-1.5">
-        <div class="flex flex-wrap items-center gap-3">
-          <h1 class="text-3xl font-bold tracking-tight text-foreground">{job.title}</h1>
+  <div class="mx-auto max-w-5xl space-y-6 pb-6">
+    <!-- Clean Minimal Header Section -->
+    <header class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <div class="space-y-2">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <h1 class="text-2xl font-semibold tracking-tight text-slate-900 sm:text-[28px]">{job.title}</h1>
           <StatusBadge status={job.status} />
         </div>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
           <span class="inline-flex items-center gap-1.5">
-            <Building2 class="size-3.5" /> {job.department ?? NP}
+            <Building2 class="size-3.5 text-slate-400" /> {job.department || 'General'}
+          </span>
+          {#if job.location}
+            <span class="inline-flex items-center gap-1.5">
+              <MapPin class="size-3.5 text-slate-400" /> {job.location}
+            </span>
+          {/if}
+          <span class="inline-flex items-center gap-1.5">
+            <Briefcase class="size-3.5 text-slate-400" /> {humanize(job.work_mode)}
           </span>
           <span class="inline-flex items-center gap-1.5">
-            <MapPin class="size-3.5" /> {job.location ?? NP}
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            <Briefcase class="size-3.5" /> {humanize(job.work_mode)}
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            <Clock class="size-3.5" /> {humanize(job.employment_type)}
+            <Clock class="size-3.5 text-slate-400" /> {humanize(job.employment_type)}
           </span>
         </div>
       </div>
 
-      <!-- Action buttons -->
+      <!-- Focused Action Controls -->
       <div class="flex flex-wrap items-center gap-2">
-        <Button href={`/jobs/${id}/applicants`} class="font-medium">
-          <Users class="mr-1.5 size-4" /> Applicants
+        <Button href={`/jobs/${id}/applicants`} size="sm" class="rounded-full px-4 font-medium shadow-none">
+          <Users class="mr-1.5 size-3.5" /> Applicants
         </Button>
-        <Button variant="outline" href={`/jobs/${id}/upload`}>
-          <UploadCloud class="mr-1.5 size-4" /> Upload resumes
-        </Button>
-        <Button variant="outline" href={`/jobs/${id}/edit`}>
-          <Pencil class="mr-1.5 size-4" /> Edit
-        </Button>
-
-        <Button
-          variant="outline"
-          disabled={busy}
-          onclick={removeJob}
-          class="text-destructive hover:bg-destructive/10 border-destructive/30"
-        >
-          <Trash2 class="mr-1.5 size-4" /> {job.status === 'draft' ? 'Delete draft' : 'Delete job'}
+        <Button variant="outline" size="sm" href={`/jobs/${id}/upload`} class="rounded-full border-slate-200/90 bg-white px-3.5 shadow-none">
+          <UploadCloud class="mr-1.5 size-3.5" /> Upload CVs
         </Button>
 
         {#each actions as a}
           <Button
-            variant={a === 'publish' ? 'default' : 'secondary'}
+            variant={a === 'publish' ? 'default' : 'outline'}
+            size="sm"
             disabled={busy || (a === 'publish' && !ws.ok)}
             title={a === 'publish' && !ws.ok ? 'Preferred weights must total 100% before publishing' : undefined}
             onclick={() => act(a)}
-            class="capitalize"
+            class="rounded-full px-3.5 capitalize shadow-none"
           >
             {a}
           </Button>
         {/each}
-      </div>
-    </div>
 
-    <!-- Weight validation banner -->
+        <Button variant="ghost" size="sm" href={`/jobs/${id}/edit`} class="rounded-full px-3 text-slate-600">
+          <Pencil class="mr-1.5 size-3.5" /> Edit
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={busy}
+          onclick={removeJob}
+          aria-label={job.status === 'draft' ? 'Delete draft' : 'Delete job'}
+          title={job.status === 'draft' ? 'Delete draft' : 'Delete job'}
+          class="size-8 rounded-full text-slate-400 hover:bg-red-50 hover:text-red-600"
+        >
+          <Trash2 class="size-4" />
+        </Button>
+      </div>
+    </header>
+
+    <!-- Weight validation banner (crisp white + yellow warning) -->
     {#if !ws.ok}
-      <Alert class="border-amber-200 bg-amber-50/70 text-amber-900">
-        <AlertTriangle class="size-4 text-amber-600" />
-        <AlertTitle class="font-semibold text-amber-900">Invalid Requirement Weights</AlertTitle>
-        <AlertDescription class="text-amber-800">
+      <Alert variant="warning">
+        <AlertTriangle class="size-4" />
+        <AlertTitle class="font-semibold">Adjust requirement weights before publishing</AlertTitle>
+        <AlertDescription>
           Preferred requirement weights currently total <strong>{fmtPct(ws.totalBps)}</strong>. They must total exactly 100% before this job can be published.
         </AlertDescription>
       </Alert>
     {/if}
 
     <!-- Description Card -->
-    <Card class="border-border bg-card shadow-sm">
-      <CardHeader>
-        <CardTitle class="text-lg">Job Description</CardTitle>
+    <Card class="rounded-2xl border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <CardHeader class="pb-2">
+        <CardTitle class="text-sm font-semibold text-slate-900">Job description</CardTitle>
       </CardHeader>
       <CardContent>
-        <p class="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{job.description}</p>
+        <p class="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{job.description}</p>
       </CardContent>
     </Card>
 

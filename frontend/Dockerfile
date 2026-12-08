@@ -18,10 +18,16 @@ ENV PUBLIC_API_BASE_URL=$PUBLIC_API_BASE_URL \
 
 RUN bun run build
 
-# Stage 2: Serve static build with Nginx
+# Stage 2: Serve static build with Nginx (works on both Docker Compose & Fly.io 6PN)
 FROM nginx:alpine
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+ENV BACKEND_UPSTREAM="http://backend:8000"
+
+RUN rm -f /etc/nginx/conf.d/default.conf
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY docker-entrypoint-nginx.sh /docker-entrypoint.d/15-job-sentry-nginx.sh
+RUN chmod +x /docker-entrypoint.d/15-job-sentry-nginx.sh && \
+    rm -f /docker-entrypoint.d/20-envsubst-on-templates.sh
 COPY --from=builder /app/build /usr/share/nginx/html
 
 EXPOSE 80

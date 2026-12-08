@@ -68,34 +68,40 @@
   import { GOOGLE_CLIENT_ID } from '$lib/config';
 
   let {
+    clientId = '',
     onCredential,
     onError,
     text = 'continue_with'
   }: {
+    clientId?: string;
     onCredential: (idToken: string) => void;
     onError: (m: string) => void;
     text?: 'signin_with' | 'signup_with' | 'continue_with';
   } = $props();
 
   let host = $state<HTMLDivElement>();
+  let loading = $state(true);
+
+  const effectiveClientId = $derived((clientId || GOOGLE_CLIENT_ID || '').trim());
 
   $effect(() => {
-    const clientId = GOOGLE_CLIENT_ID.trim();
+    const cid = effectiveClientId;
     const el = host;
-    if (!clientId || !el) return;
+    if (!cid || !el) return;
 
     let cancelled = false;
+    loading = true;
 
     loadGisScript()
       .then((g) => {
         if (cancelled) return;
-        // Clamp button width to Google GIS supported bounds (240..400px) so it never collapses at width=0
-        const measured = el.clientWidth || el.parentElement?.clientWidth || 320;
+        const measured = el.clientWidth || el.parentElement?.clientWidth || 340;
         const width = Math.min(400, Math.max(240, Math.floor(measured)));
 
         g.accounts.id.initialize({
-          client_id: clientId,
+          client_id: cid,
           ux_mode: 'popup',
+          use_fedcm_for_prompt: false,
           auto_select: false,
           cancel_on_tap_outside: true,
           callback: (r: { credential?: string }) => {
@@ -113,9 +119,11 @@
           shape: 'rectangular',
           logo_alignment: 'left'
         });
+        loading = false;
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        loading = false;
         onError(err instanceof Error ? err.message : 'Could not load Google Sign-In.');
       });
 
@@ -125,6 +133,11 @@
   });
 </script>
 
-{#if GOOGLE_CLIENT_ID}
-  <div bind:this={host} class="flex min-h-[44px] w-full items-center justify-center"></div>
+{#if effectiveClientId}
+  <div class="relative flex min-h-[44px] w-full items-center justify-center">
+    {#if loading}
+      <div class="h-10 w-full animate-pulse rounded-md border border-border bg-muted/40"></div>
+    {/if}
+    <div bind:this={host} class={loading ? 'sr-only' : 'flex w-full items-center justify-center'}></div>
+  </div>
 {/if}

@@ -18,6 +18,8 @@ from app.modules.candidate_intelligence.ranking.decision_agents import (
 from app.modules.candidate_intelligence.ranking.service import rank_rows
 from app.modules.candidate_intelligence.schemas import (
     AnalysisResponse,
+    BulkNotifyJobRequest,
+    BulkNotifyJobResponse,
     CompareRequest,
     CompareResponse,
     DecisionAgentId,
@@ -116,7 +118,12 @@ async def verify_application(
     if app is None:
         raise NotFoundException("Application not found")
     await JobsService.get_job(db, user, app.job_id, require_edit=True)
-    results = await CandidateIntelligenceService.verify(db, app.id)
+    from app.ai_features.ai.settings import company_ai_context
+    from app.models.company import Company
+
+    company_obj = await db.get(Company, app.company_id) if app.company_id else None
+    with company_ai_context(company_obj):
+        results = await CandidateIntelligenceService.verify(db, app.id)
     data = {
         "overall_status": overall_status(results),
         "checks": [
@@ -146,6 +153,9 @@ async def notify_candidate(
         user: User = Depends(get_current_active_user),
 ):
     from app.ai_features.models.candidate import Candidate
+    from app.ai_features.models.extracted_profile import ExtractedProfile
+    from app.ai_features.models.resume import Resume
+    from app.models.company import Company
     from app.models.job import Job
 
     app = (
@@ -155,28 +165,201 @@ async def notify_candidate(
         raise NotFoundException("Application not found")
     await JobsService.get_job(db, user, app.job_id, require_edit=True)
     job = await db.get(Job, app.job_id)
+    company = await db.get(Company, job.company_id) if job and job.company_id else None
     candidate = await db.get(Candidate, app.candidate_id) if app.candidate_id else None
     analysis = await CandidateIntelligenceService.analyze(db, app.id, pii_access=True)
+    recip_email = candidate.email if candidate and candidate.email else analysis["candidate"].get("email")
+    cand_name = (
+        candidate.full_name
+        if candidate and candidate.full_name
+        else analysis["candidate"].get("display_name")
+    )
+    if not recip_email or not cand_name:
+        res_row = (
+            await db.execute(
+                select(Resume)
+                .where(Resume.application_id == app.id)
+                .order_by(Resume.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        prof_row = (
+            (
+                await db.execute(
+                    select(ExtractedProfile)
+                    .where(ExtractedProfile.resume_id == res_row.id)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if res_row
+            else None
+        )
+        pdata = prof_row.profile_data if prof_row and isinstance(prof_row.profile_data, dict) else {}
+        contact_map = pdata.get("contact") if isinstance(pdata.get("contact"), dict) else {}
+        if not recip_email and isinstance(contact_map.get("email"), dict):
+            recip_email = contact_map["email"].get("value")
+        if not cand_name and isinstance(pdata.get("full_name"), dict):
+            cand_name = pdata["full_name"].get("value")
     outcome = request.outcome or (
         "shortlisted"
         if app.status == "shortlisted"
            or (analysis.get("decision") or {}).get("decision") in {"strong_advance", "advance"}
         else "rejected"
     )
-    feedback = request.feedback or (analysis.get("decision") or {}).get("summary")
     result = await send_candidate_notification(
-        recipient_email=candidate.email if candidate and candidate.email else analysis["candidate"].get("email"),
-        candidate_name=candidate.full_name if candidate and candidate.full_name else analysis["candidate"].get(
-            "display_name"),
+        recipient_email=recip_email,
+        candidate_name=cand_name,
         job_title=job.title if job else "this role",
+        company_name=company.name if company else None,
+        company=company,
         outcome=outcome,
-        score=analysis.get("score"),
-        feedback=feedback,
-        include_score=request.include_score,
+        feedback=request.feedback,
+        include_score=False,
     )
     return success_response(
         data={"application_id": str(app.id), **result},
         message="Candidate notification processed",
+    )
+
+
+@router.post(
+    "/jobs/{job_id}/notify",
+    response_model=BulkNotifyJobResponse,
+    summary="Send shortlist & rejection selection-process emails to all decided candidates for a job",
+)
+async def notify_job_candidates(
+        job_id: uuid.UUID,
+        request: BulkNotifyJobRequest = Body(default=BulkNotifyJobRequest()),
+        db: AsyncSession = Depends(get_db),
+        user: User = Depends(get_current_active_user),
+):
+    import asyncio
+    from app.ai_features.models.candidate import Candidate
+    from app.ai_features.models.extracted_profile import ExtractedProfile
+    from app.ai_features.models.resume import Resume
+    from app.models.company import Company
+    from app.models.job import Job
+
+    await JobsService.get_job(db, user, job_id, require_edit=True)
+    job = await db.get(Job, job_id)
+    if job is None:
+        raise NotFoundException("Job not found")
+    company = await db.get(Company, job.company_id) if job.company_id else None
+    company_name = company.name if company else None
+
+    target_statuses = list(dict.fromkeys(request.statuses or ["shortlisted", "rejected"]))
+    stmt = (
+        select(Application)
+        .where(Application.job_id == job_id, Application.status.in_(target_statuses))
+        .order_by(Application.created_at.desc())
+    )
+    if request.application_ids:
+        stmt = stmt.where(Application.id.in_(request.application_ids))
+    apps = list((await db.execute(stmt)).scalars().all())
+
+    pending: list[tuple[str, str | None, str | None, str]] = []
+    shortlisted_targeted = 0
+    rejected_targeted = 0
+    for app_obj in apps:
+        if app_obj.status == "shortlisted":
+            shortlisted_targeted += 1
+        elif app_obj.status == "rejected":
+            rejected_targeted += 1
+        cand = await db.get(Candidate, app_obj.candidate_id) if app_obj.candidate_id else None
+        recip_email = cand.email if cand and cand.email else None
+        cand_name = cand.full_name if cand and cand.full_name else None
+        if not recip_email or not cand_name:
+            res_row = (
+                await db.execute(
+                    select(Resume)
+                    .where(Resume.application_id == app_obj.id)
+                    .order_by(Resume.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            prof_row = (
+                (
+                    await db.execute(
+                        select(ExtractedProfile)
+                        .where(ExtractedProfile.resume_id == res_row.id)
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if res_row
+                else None
+            )
+            pdata = prof_row.profile_data if prof_row and isinstance(prof_row.profile_data, dict) else {}
+            contact_map = pdata.get("contact") if isinstance(pdata.get("contact"), dict) else {}
+            if not recip_email and isinstance(contact_map.get("email"), dict):
+                recip_email = contact_map["email"].get("value")
+            if not cand_name and isinstance(pdata.get("full_name"), dict):
+                cand_name = pdata["full_name"].get("value")
+        pending.append((str(app_obj.id), recip_email, cand_name, app_obj.status))
+
+    notifications_sent = 0
+    notifications_failed = 0
+    notifications_skipped = 0
+    notification_results: list[dict] = []
+
+    if pending:
+        sem = asyncio.Semaphore(3)
+
+        async def _send_one(recip_email: str | None, cand_name: str | None, status_val: str) -> dict:
+            async with sem:
+                try:
+                    return await send_candidate_notification(
+                        recipient_email=recip_email,
+                        candidate_name=cand_name,
+                        job_title=job.title,
+                        company_name=company_name,
+                        company=company,
+                        outcome=status_val,
+                        feedback=request.feedback,
+                        include_score=False,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    return {
+                        "delivered": False,
+                        "channel": "sendpulse_failed",
+                        "reason": f"Unexpected notification error ({type(exc).__name__})",
+                        "recipient": recip_email,
+                    }
+
+        outputs = await asyncio.gather(
+            *(_send_one(email, name, st_val) for _, email, name, st_val in pending)
+        )
+        for (app_id_str, recip_email, cand_name, status_val), nres in zip(pending, outputs):
+            ch = nres.get("channel")
+            if nres.get("delivered"):
+                notifications_sent += 1
+            elif ch in {"sendpulse_failed", "smtp_failed"}:
+                notifications_failed += 1
+            elif ch == "skipped":
+                notifications_skipped += 1
+            notification_results.append(
+                {
+                    "application_id": app_id_str,
+                    "candidate_name": cand_name,
+                    "recipient": nres.get("recipient") or recip_email,
+                    "outcome": status_val,
+                    "delivered": bool(nres.get("delivered")),
+                    "channel": ch,
+                    "reason": nres.get("reason"),
+                }
+            )
+
+    return success_response(
+        data={
+            "job_id": str(job.id),
+            "total_targeted": len(pending),
+            "shortlisted_targeted": shortlisted_targeted,
+            "rejected_targeted": rejected_targeted,
+            "notifications_sent": notifications_sent,
+            "notifications_failed": notifications_failed,
+            "notifications_skipped": notifications_skipped,
+            "notification_results": notification_results,
+        },
+        message="Bulk candidate status notifications processed",
     )
 
 
@@ -216,7 +399,12 @@ async def rank_job(
         user: User = Depends(get_current_active_user),
 ):
     await JobsService.get_job(db, user, job_id, require_edit=True)
-    rows = await CandidateIntelligenceService.rank(db, job_id, user.id, request.model_dump())
+    from app.ai_features.ai.settings import company_ai_context
+    from app.models.company import Company
+
+    company_obj = await db.get(Company, user.company_id) if user.company_id else None
+    with company_ai_context(company_obj):
+        rows = await CandidateIntelligenceService.rank(db, job_id, user.id, request.model_dump())
     return success_response(data=rows, message="Ranking run recorded")
 
 

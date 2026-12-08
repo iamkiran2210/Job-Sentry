@@ -136,3 +136,66 @@ button, a { transition: background-color .12s, border-color .12s, opacity .12s; 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Minimal semantic toast popups: crisp white surface with blue (info), red (error), yellow (warning) accents */
+[data-sonner-toast].cn-toast {
+  background: #ffffff !important;
+  color: #172033 !important;
+  border: 1px solid #e2e8f0 !important;
+  border-left-width: 4px !important;
+  border-radius: 0.75rem !important;
+  box-shadow: 0 10px 25px -5px rgb(16 29 53 / 0.12), 0 4px 10px -4px rgb(16 29 53 / 0.08) !important;
+}
+
+[data-sonner-toast].cn-toast .cn-toast-description {
+  color: #475569 !important;
+}
+
+[data-sonner-toast].cn-toast .cn-toast-close {
+  background: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  color: #64748b !important;
+}
+
+/* Info: White & Blue */
+[data-sonner-toast][data-type="info"].cn-toast,
+[data-sonner-toast][data-type="loading"].cn-toast,
+[data-sonner-toast][data-type="default"].cn-toast {
+  background: #ffffff !important;
+  border-color: #bfdbfe !important;
+  border-left-color: #2563eb !important;
+}
+[data-sonner-toast][data-type="info"].cn-toast .cn-toast-title,
+[data-sonner-toast][data-type="loading"].cn-toast .cn-toast-title {
+  color: #1d4ed8 !important;
+}
+
+/* Error: White & Red */
+[data-sonner-toast][data-type="error"].cn-toast {
+  background: #ffffff !important;
+  border-color: #fecaca !important;
+  border-left-color: #dc2626 !important;
+}
+[data-sonner-toast][data-type="error"].cn-toast .cn-toast-title {
+  color: #b91c1c !important;
+}
+
+/* Warning: White & Yellow */
+[data-sonner-toast][data-type="warning"].cn-toast {
+  background: #ffffff !important;
+  border-color: #fde047 !important;
+  border-left-color: #eab308 !important;
+}
+[data-sonner-toast][data-type="warning"].cn-toast .cn-toast-title {
+  color: #a16207 !important;
+}
+
+/* Success: White & Green (harmonious with info/error/warning) */
+[data-sonner-toast][data-type="success"].cn-toast {
+  background: #ffffff !important;
+  border-color: #bbf7d0 !important;
+  border-left-color: #16a34a !important;
+}
+[data-sonner-toast][data-type="success"].cn-toast .cn-toast-title {
+  color: #15803d !important;
+}

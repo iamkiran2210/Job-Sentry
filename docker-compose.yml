@@ -2,14 +2,15 @@ x-backend-env: &backend_env
   ENVIRONMENT: ${ENVIRONMENT:-production}
   DEBUG: ${DEBUG:-false}
   AI_ENV: ${AI_ENV:-production}
-  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-kiran}:${POSTGRES_PASSWORD:-Kiran123}@db:5432/${POSTGRES_DB:-kiran}
-  ALEMBIC_CONFIRM_DB: ${POSTGRES_DB:-kiran}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-changeme_local_dev}@db:5432/${POSTGRES_DB:-job_sentry}
+  ALEMBIC_CONFIRM_DB: ${POSTGRES_DB:-job_sentry}
   REDIS_URL: redis://redis:6379/0
   RESUMES_CELERY_BROKER_URL: redis://redis:6379/0
   RESUMES_STORAGE_BACKEND: local
   RESUMES_LOCAL_STORAGE_DIR: /data/resumes
   RESUMES_TESSERACT_CMD: /usr/bin/tesseract
-  ALLOWED_CORS_ORIGINS: http://localhost:3000,http://localhost:5173,http://localhost:8000
+  ALLOWED_CORS_ORIGINS: ${ALLOWED_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173,http://localhost:8000}
+  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
 
 services:
   db:
@@ -17,15 +18,15 @@ services:
     container_name: job_sentry_db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-kiran}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-Kiran123}
-      POSTGRES_DB: ${POSTGRES_DB:-kiran}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-job_sentry}
     ports:
       - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kiran} -d ${POSTGRES_DB:-kiran}" ]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-job_sentry}" ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -117,7 +118,7 @@ services:
       dockerfile: Dockerfile
       args:
         PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-}
-        PUBLIC_GOOGLE_CLIENT_ID: ${PUBLIC_GOOGLE_CLIENT_ID:-398317719666-d2hbep1lfjrjeuh6kpuk079kqhddtc2e.apps.googleusercontent.com}
+        PUBLIC_GOOGLE_CLIENT_ID: ${PUBLIC_GOOGLE_CLIENT_ID:-}
         PUBLIC_SCORE_SCALE: ${PUBLIC_SCORE_SCALE:-100}
     container_name: job_sentry_frontend
     restart: unless-stopped

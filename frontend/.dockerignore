@@ -3,6 +3,10 @@ node_modules/
 build/
 tests/
 .env
+.env.*
+!.env.example
 .git/
 .idea/
 .vscode/
+*.pem
+*.key

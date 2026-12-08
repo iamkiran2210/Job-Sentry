@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core.config import settings
-from app.core.database import Base
+from app.core.database import Base, POSTGRES_SEARCH_PATH, prepare_async_db_config
 import app.ai_features.models  # noqa: F401 - register Phase 3 tables
 import app.modules.candidate_intelligence.models  # noqa: F401 - register Phase 4 tables
 from scripts.alembic_guard import enforce_database_target, resolve_database_url
@@ -23,15 +23,19 @@ config = context.config
 
 # Select the explicit migration URL first; the app setting is only a fallback.
 database_url = resolve_database_url(settings.DATABASE_URL)
+normalized_db_url, _migration_engine_kwargs = prepare_async_db_config(
+    database_url,
+    use_null_pool=True,
+)
 offline_mode = context.is_offline_mode()
 enforce_database_target(
-    database_url,
+    normalized_db_url,
     target=os.environ.get("ALEMBIC_TARGET"),
     confirmation=os.environ.get("ALEMBIC_CONFIRM_DB"),
     offline=offline_mode,
 )
 # Alembic's ConfigParser treats percent signs as interpolation markers.
-config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+config.set_main_option("sqlalchemy.url", normalized_db_url.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 if config.config_file_name is not None:
@@ -85,7 +89,7 @@ def run_migrations_offline() -> None:
 def do_run_migrations(connection: Connection) -> None:
     if connection.dialect.name == "postgresql":
         connection.execute(text("CREATE SCHEMA IF NOT EXISTS job_sentry"))
-        connection.execute(text("SET search_path TO job_sentry, public"))
+        connection.execute(text(f"SET search_path TO {POSTGRES_SEARCH_PATH}"))
         connection.commit()
 
     context.configure(
@@ -102,9 +106,9 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     """Run migrations in 'online' mode with async engine."""
-    connect_args = {}
-    if "postgresql" in database_url:
-        connect_args["server_settings"] = {"search_path": "job_sentry,public"}
+    connect_args = dict(_migration_engine_kwargs.get("connect_args", {}))
+    if normalized_db_url.startswith("postgresql") and "server_settings" not in connect_args:
+        connect_args["server_settings"] = {"search_path": POSTGRES_SEARCH_PATH}
 
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),

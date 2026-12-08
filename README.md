@@ -9,6 +9,12 @@ portfolios, project links, email DNS/MX, content authenticity), deterministic ex
 hiring recommendations — while preserving strict auditability, PII hygiene, and human-in-the-loop control (with optional
 auto-threshold actions).
 
+> **Demo & Production Docs:**
+> - [Live Demo Guide & Presenter Playbook](docs/DEMO_GUIDE.md)
+> - [Production Deployment Checklist & Operations Runbook](docs/PRODUCTION_DEPLOYMENT_CHECKLIST.md)
+> - [System Architecture & Capabilities Overview](docs/ARCHITECTURE_AND_CAPABILITIES.md)
+> - Live stack smoke test: `python3 scripts/prod_smoke_test.py`
+
 ---
 
 ## Table of Contents
@@ -528,3 +534,9 @@ docker exec -t job_sentry_db pg_dump -U kiran -d kiran > backup.sql
 # Restore
 docker exec -i job_sentry_db psql -U kiran -d kiran < backup.sql
 ```
+
+---
+
+## License
+
+This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.

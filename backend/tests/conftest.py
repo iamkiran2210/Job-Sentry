@@ -3,7 +3,7 @@ from typing import AsyncGenerator
 from urllib.parse import urlsplit
 
 import pytest_asyncio
-from app.core.database import Base, get_db
+from app.core.database import Base, POSTGRES_SEARCH_PATH, get_db
 from app.core.security import create_access_token, hash_password
 from app.main import app
 from app.models.company import Company
@@ -38,7 +38,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     else:
         engine = create_async_engine(
             test_db_url,
-            connect_args={"server_settings": {"search_path": "job_sentry,public"}},
+            connect_args={"server_settings": {"search_path": POSTGRES_SEARCH_PATH}},
         )
 
     async with engine.begin() as conn:

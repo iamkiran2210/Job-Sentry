@@ -27,10 +27,20 @@
 
 <AlertDialog.Root {open} onOpenChange={(v) => { if (!v) close(false); }}>
   {#if confirmState.current}
-    <AlertDialog.Content>
+    <AlertDialog.Content
+      class={confirmState.current.danger
+        ? 'bg-white border border-red-200 border-t-4 border-t-red-600 shadow-lg'
+        : 'bg-white border border-blue-200 border-t-4 border-t-blue-600 shadow-lg'}
+    >
       <AlertDialog.Header>
-        <AlertDialog.Title>{confirmState.current.title}</AlertDialog.Title>
-        <AlertDialog.Description>{confirmState.current.message}</AlertDialog.Description>
+        <AlertDialog.Title
+          class={confirmState.current.danger ? 'text-red-700' : 'text-blue-700'}
+        >
+          {confirmState.current.title}
+        </AlertDialog.Title>
+        <AlertDialog.Description class="text-slate-600">
+          {confirmState.current.message}
+        </AlertDialog.Description>
       </AlertDialog.Header>
       {#if requiredText}
         <div class="mt-3 space-y-1.5">
@@ -62,8 +72,8 @@
           disabled={!canConfirm}
           onclick={() => close(true)}
           class={confirmState.current.danger
-            ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90 font-medium shadow-sm disabled:opacity-50 disabled:pointer-events-none'
-            : 'bg-[#101D35] text-white hover:bg-[#101D35]/90 font-medium shadow-sm disabled:opacity-50 disabled:pointer-events-none'}
+            ? 'bg-red-600 text-white hover:bg-red-700 font-medium shadow-sm disabled:opacity-50 disabled:pointer-events-none'
+            : 'bg-blue-600 text-white hover:bg-blue-700 font-medium shadow-sm disabled:opacity-50 disabled:pointer-events-none'}
         >
           {confirmState.current.confirmLabel ?? 'Confirm'}
         </AlertDialog.Action>

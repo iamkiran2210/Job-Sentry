@@ -11,9 +11,11 @@ Any Pydantic AI model id works ("provider:model"). Production refuses the offlin
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Iterator, Literal
 
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -121,3 +123,82 @@ class AISettings(BaseSettings):
 @lru_cache
 def get_ai_settings() -> AISettings:
     return AISettings()
+
+
+_company_ai_override: ContextVar[AISettings | None] = ContextVar("company_ai_override", default=None)
+
+
+def get_effective_ai_settings() -> AISettings:
+    """Return per-company BYOK AISettings override when active, else global platform AISettings."""
+    override = _company_ai_override.get()
+    return override if override is not None else get_ai_settings()
+
+
+def build_company_ai_settings(company: Any | None) -> AISettings | None:
+    """Construct a scoped AISettings using ONLY the company's own encrypted API key.
+
+    Never falls back to host/developer API keys for live AI providers.
+    When running offline (`heuristic`/`test` models), returns None so local/test runs continue cleanly.
+    """
+    base = get_ai_settings()
+    if base.offline:
+        return None
+
+    encrypted = getattr(company, "byok_api_key_encrypted", None) if company is not None else None
+    provider = (getattr(company, "byok_provider", None) or "").strip().lower() if company is not None else ""
+
+    if not encrypted or provider not in {"openai", "google", "anthropic"}:
+        from app.core.exceptions import AppException
+
+        raise AppException(
+            "Please add your own AI API key (OpenAI, Google Gemini, or Anthropic) in Billing & AI before running AI analysis.",
+            status_code=402,
+        )
+
+    from app.modules.billing.service import DEFAULT_PROVIDER_MODELS, decrypt_byok_api_key
+
+    raw_key = decrypt_byok_api_key(encrypted)
+    if not raw_key:
+        from app.core.exceptions import AppException
+
+        raise AppException(
+            "Your saved AI API key could not be decrypted. Please re-enter your API key in Billing & AI.",
+            status_code=402,
+        )
+
+    # Explicitly strip all host/developer API keys so ONLY the company's own key can ever be used
+    updates: dict[str, Any] = {
+        "openai_api_key": None,
+        "google_api_key": None,
+        "anthropic_api_key": None,
+        "fallback_models": "",
+    }
+    if provider == "openai":
+        updates["openai_api_key"] = SecretStr(raw_key)
+    elif provider == "google":
+        updates["google_api_key"] = SecretStr(raw_key)
+    elif provider == "anthropic":
+        updates["anthropic_api_key"] = SecretStr(raw_key)
+
+    custom_model = (getattr(company, "byok_model", None) or "").strip()
+    target_model = custom_model or DEFAULT_PROVIDER_MODELS[provider]
+    if target_model:
+        updates["model"] = target_model
+        if provider != "openai":
+            updates["fast_model"] = target_model
+            updates["nano_model"] = target_model
+    return base.model_copy(update=updates)
+
+
+@contextmanager
+def company_ai_context(company: Any | None) -> Iterator[None]:
+    """Activate a company's BYOK AI settings for the current async task or thread."""
+    override = build_company_ai_settings(company)
+    if override is None:
+        yield
+        return
+    token = _company_ai_override.set(override)
+    try:
+        yield
+    finally:
+        _company_ai_override.reset(token)

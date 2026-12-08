@@ -14,7 +14,8 @@
   import { toast } from '$lib/stores/toast.svelte';
   import { toastError } from '$lib/errors';
   import { confirmDialog } from '$lib/stores/confirm.svelte';
-  import { pipelineProgress } from '$lib/stores/pipeline-progress.svelte';
+  import { isNetworkIssue, pipelineProgress } from '$lib/stores/pipeline-progress.svelte';
+  import { networkStatus } from '$lib/stores/network.svelte';
   import Skeleton from '$lib/components/Skeleton.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
   import CandidateProfile from '$lib/components/profile/CandidateProfile.svelte';
@@ -273,10 +274,18 @@
         kind: 'verify',
         stage: 'verifying',
         subject: candLabel,
+        retryPayload: { type: 'verify', applicationId },
         detail: `Running email MX, authenticity, LinkedIn, GitHub & portfolio checks for ${candLabel}…`,
         progress: 35,
         notify: true
       });
+      if (!networkStatus.isConnected) {
+        pipelineProgress.pauseForConnection(
+          taskId,
+          'Offline — verification is queued and will run automatically once internet reconnects.'
+        );
+        return;
+      }
       try {
         await verifyApplication(applicationId);
         pipelineProgress.complete(
@@ -286,6 +295,13 @@
         );
       } catch (e) {
         if (e instanceof ApiError && e.isPageUnload) return;
+        if (isNetworkIssue(e)) {
+          pipelineProgress.pauseForConnection(
+            taskId,
+            'Connection lost during verification — will retry automatically once back online.'
+          );
+          return;
+        }
         pipelineProgress.fail(
           taskId,
           e instanceof ApiError ? e.message : 'Verification failed',
@@ -301,6 +317,10 @@
     busyOp = 'notify';
     const jobName = a?.application.job_title || 'Job';
     const candLabel = nameOf(a?.candidate) ?? nameOf(a?.candidate?.profile) ?? 'candidate';
+    const notifyPayload = {
+      outcome: (a?.application.status === 'rejected' ? 'rejected' : 'shortlisted') as 'shortlisted' | 'rejected',
+      include_score: false
+    };
     const taskId = pipelineProgress.start({
       jobId,
       jobName,
@@ -308,16 +328,22 @@
       stage: 'notifying',
       subject: candLabel,
       includeNotify: true,
+      retryPayload: { type: 'notify', applicationId, payload: notifyPayload },
       detail: `Sending decision email to ${a?.candidate.email ?? candLabel}…`,
       progress: 45,
       notify: true
     });
+    if (!networkStatus.isConnected) {
+      pipelineProgress.pauseForConnection(
+        taskId,
+        'Offline — email notification is queued and will send automatically once internet reconnects.'
+      );
+      busy = false;
+      busyOp = null;
+      return;
+    }
     try {
-      const res = await notifyCandidate(applicationId, {
-        outcome: a?.application.status === 'rejected' ? 'rejected' : 'shortlisted',
-        feedback: activeDecision?.summary,
-        include_score: true
-      });
+      const res = await notifyCandidate(applicationId, notifyPayload);
       if (res.delivered) {
         pipelineProgress.complete(
           taskId,
@@ -335,6 +361,13 @@
       }
     } catch (e) {
       if (e instanceof ApiError && e.isPageUnload) return;
+      if (isNetworkIssue(e)) {
+        pipelineProgress.pauseForConnection(
+          taskId,
+          'Connection lost while sending email — will retry automatically once back online.'
+        );
+        return;
+      }
       pipelineProgress.fail(
         taskId,
         e instanceof ApiError ? e.message : 'Could not notify candidate',
@@ -350,6 +383,18 @@
     run('rank', async () => {
       const jobName = a?.application.job_title || 'Job';
       const candLabel = nameOf(a?.candidate) ?? nameOf(a?.candidate?.profile) ?? 'applicant';
+      const parsedThreshold = minAcceptThreshold.trim() !== '' ? Number(minAcceptThreshold) : undefined;
+      const runOptions = {
+        applicationIds: [applicationId],
+        force: true,
+        forceVerify: forceVerifyOnRank,
+        decisionAgent: selectedAgent,
+        minAcceptThreshold:
+          parsedThreshold !== undefined && Number.isFinite(parsedThreshold)
+            ? parsedThreshold
+            : undefined,
+        autoApplyDecisions: autoApplyOnRank
+      };
       const taskId = pipelineProgress.start({
         jobId,
         jobName,
@@ -357,10 +402,18 @@
         stage: 'analyzing',
         subject: candLabel,
         includeNotify: autoApplyOnRank,
+        retryPayload: { type: 'rank', jobId, options: runOptions },
         detail: `Re-scoring ${candLabel} against role requirements…`,
         progress: 22,
         notify: true
       });
+      if (!networkStatus.isConnected) {
+        pipelineProgress.pauseForConnection(
+          taskId,
+          'Offline — individual ranking is queued and will run automatically once internet reconnects.'
+        );
+        return;
+      }
       pipelineProgress.simulateRankingPhases(taskId, {
         includesVerify: forceVerifyOnRank,
         includeNotify: autoApplyOnRank,
@@ -368,18 +421,7 @@
         subject: candLabel
       });
       try {
-        const parsedThreshold = minAcceptThreshold.trim() !== '' ? Number(minAcceptThreshold) : undefined;
-        const res = await runRanking(jobId, {
-          applicationIds: [applicationId],
-          force: true,
-          forceVerify: forceVerifyOnRank,
-          decisionAgent: selectedAgent,
-          minAcceptThreshold:
-            parsedThreshold !== undefined && Number.isFinite(parsedThreshold)
-              ? parsedThreshold
-              : undefined,
-          autoApplyDecisions: autoApplyOnRank
-        });
+        const res = await runRanking(jobId, runOptions);
         const verified = typeof res?.verified_count === 'number' && res.verified_count > 0;
         const autoApplied = typeof res?.auto_applied_count === 'number' ? res.auto_applied_count : 0;
         const notifSent = typeof res?.notifications_sent === 'number' ? res.notifications_sent : 0;
@@ -415,6 +457,13 @@
         });
       } catch (e) {
         if (e instanceof ApiError && e.isPageUnload) return;
+        if (isNetworkIssue(e)) {
+          pipelineProgress.pauseForConnection(
+            taskId,
+            'Connection lost during individual ranking — will automatically reconnect & re-run once back online.'
+          );
+          return;
+        }
         pipelineProgress.fail(
           taskId,
           e instanceof ApiError ? e.message : 'Individual ranking failed',

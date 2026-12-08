@@ -486,7 +486,8 @@ async def test_model_tiering_and_ai_response_cache_reduce_cost_and_latency(tmp_p
     from app.ai_features.ai.engine import REASONING_SAFETY_RULES, SAFETY_RULES, ensure_safety
     from app.ai_features.schemas.analysis import ProjectLinkAIVerdict
 
-    clear_ai_cache()
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    clear_ai_cache(reset_redis_probe=True)
     cfg = _settings(
         tmp_path,
         engine="auto",
@@ -551,7 +552,8 @@ async def test_model_tiering_and_ai_response_cache_reduce_cost_and_latency(tmp_p
     run3 = await ex.run("<untrusted_claim>Project Beta</untrusted_claim>")
     assert run3.cached is False
     assert calls == 2
-    clear_ai_cache()
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    clear_ai_cache(reset_redis_probe=True)
 
 
 @pytest.mark.asyncio
@@ -649,19 +651,37 @@ async def test_email_domain_content_authenticity_fraud_risk_and_notifications(mo
         verifyAuth,
     )
 
-    # 5a. Unconfigured -> Audit Outbox
+    # 5a. Unconfigured -> Audit Outbox (professional, score-free shortlist & rejection emails)
     monkeypatch.setattr(notif_mod, "load_sendpulse_config", lambda: None)
     notif = await send_candidate_notification(
         recipient_email="priya@acme.io",
         candidate_name="Priya Sharma",
         job_title="Senior Backend Engineer",
+        company_name="Acme Corp",
         outcome="shortlisted",
         score=86.0,
-        feedback="Strong Python and FastAPI alignment.",
+        include_score=True,
     )
     assert notif["channel"] == "audit_outbox"
     assert "Senior Backend Engineer" in notif["subject"]
-    assert "86%" in notif["preview"]
+    assert "Acme Corp" in notif["subject"]
+    assert "shortlisted" in notif["preview"].lower()
+    assert "What Happens Next" in notif["preview"]
+    assert "86%" not in notif["preview"]
+    assert "Role Match Score" not in notif["preview"]
+
+    rej = await send_candidate_notification(
+        recipient_email="priya@acme.io",
+        candidate_name="Priya Sharma",
+        job_title="Senior Backend Engineer",
+        company_name="Acme Corp",
+        outcome="rejected",
+        score=42.0,
+    )
+    assert "Update on Your Application" in rej["subject"]
+    assert "not be moving forward" in rej["preview"]
+    assert "42%" not in rej["preview"]
+    assert "Role Match Score" not in rej["preview"]
 
     # 5b. Configured -> verifyAuth() (GET /user/info) + sendEmail() (POST /smtp/emails) with Bearer token
     seen_requests: list[tuple[str, str, dict | None]] = []
@@ -737,3 +757,56 @@ async def test_email_domain_content_authenticity_fraud_risk_and_notifications(mo
     assert notif_429["delivered"] is False
     assert notif_429["channel"] == "sendpulse_failed"
     assert "429" in notif_429["reason"]
+
+    # 5d. Company-selected sender email via aiosmtplib (encrypted password + auto SMTP defaults)
+    from app.modules.candidate_intelligence.notifications import (
+        decrypt_smtp_password,
+        encrypt_smtp_password,
+        infer_smtp_defaults,
+    )
+
+    enc = encrypt_smtp_password("app-pass-1234-5678")
+    assert enc != "app-pass-1234-5678"
+    assert decrypt_smtp_password(enc) == "app-pass-1234-5678"
+    assert infer_smtp_defaults("hiring@gmail.com") == ("smtp.gmail.com", 587, True)
+    assert infer_smtp_defaults("hr@outlook.com") == ("smtp-mail.outlook.com", 587, True)
+    assert infer_smtp_defaults("hiring@proton.me") == ("smtp.protonmail.ch", 587, True)
+    assert infer_smtp_defaults("hr@protonmail.com") == ("smtp.protonmail.ch", 587, True)
+    assert infer_smtp_defaults("team@pm.me") == ("smtp.protonmail.ch", 587, True)
+
+    sent_smtp: list[tuple[object, dict]] = []
+
+    async def fake_smtp_send(message, **kwargs):
+        sent_smtp.append((message, kwargs))
+
+    fake_company = {
+        "name": "Acme Corp",
+        "notification_email": "hiring@acme.io",
+        "notification_sender_name": "Acme Talent Team",
+        "notification_provider": "smtp",
+        "smtp_host": "smtp.acme.io",
+        "smtp_port": 587,
+        "smtp_username": "hiring@acme.io",
+        "smtp_password_encrypted": enc,
+        "smtp_use_tls": True,
+    }
+    smtp_res = await send_candidate_notification(
+        recipient_email="priya@example.com",
+        candidate_name="Priya Sharma",
+        job_title="Senior Backend Engineer",
+        outcome="shortlisted",
+        company=fake_company,
+        smtp_sender=fake_smtp_send,
+    )
+    assert smtp_res["delivered"] is True
+    assert smtp_res["channel"] == "company_smtp"
+    assert smtp_res["sender"] == "hiring@acme.io"
+    assert len(sent_smtp) == 1
+    msg_obj, smtp_kw = sent_smtp[0]
+    assert "hiring@acme.io" in msg_obj["From"]
+    assert "Acme Talent Team" in msg_obj["From"]
+    assert msg_obj["Reply-To"] == "hiring@acme.io"
+    assert smtp_kw["hostname"] == "smtp.acme.io"
+    assert smtp_kw["port"] == 587
+    assert smtp_kw["start_tls"] is True
+    assert smtp_kw["password"] == "app-pass-1234-5678"

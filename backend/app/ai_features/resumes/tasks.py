@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from sqlalchemy.pool import NullPool
 
 from app.ai_features._compat import get_database_url
+from app.core.config import settings as core_settings
+from app.core.database import create_configured_async_engine
 from app.modules.candidate_intelligence.config import get_intelligence_settings
 from app.modules.candidate_intelligence.explanations import (
     PydanticAIExplanationGenerator,
@@ -48,14 +50,12 @@ def _get_worker_session_factory() -> async_sessionmaker:
             _get_worker_loop().run_until_complete(_WORKER_ENGINE.dispose())
         except Exception:
             pass
-    if "postgresql" in url:
-        _WORKER_ENGINE = create_async_engine(
+    if "postgresql" in url or url.startswith("postgres://"):
+        _WORKER_ENGINE = create_configured_async_engine(
             url,
-            pool_size=3,
-            max_overflow=3,
-            pool_pre_ping=True,
+            pool_size=core_settings.DB_WORKER_POOL_SIZE,
+            max_overflow=core_settings.DB_WORKER_MAX_OVERFLOW,
             pool_recycle=300,
-            connect_args={"server_settings": {"search_path": "job_sentry,public"}},
         )
     else:
         _WORKER_ENGINE = create_async_engine(url, poolclass=NullPool)

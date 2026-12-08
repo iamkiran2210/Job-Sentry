@@ -6,7 +6,8 @@
   import { ApiError } from '$lib/services/api-client';
   import { toast } from '$lib/stores/toast.svelte';
   import { confirmDialog } from '$lib/stores/confirm.svelte';
-  import { pipelineProgress } from '$lib/stores/pipeline-progress.svelte';
+  import { isNetworkIssue, pipelineProgress } from '$lib/stores/pipeline-progress.svelte';
+  import { networkStatus } from '$lib/stores/network.svelte';
   import { toastError } from '$lib/errors';
   import { runRanking } from '$lib/services/applications';
   import { fmtBytes, humanize } from '$lib/utils';
@@ -212,9 +213,18 @@
       jobName: resolvedJobName(),
       kind: 'rank',
       stage: 'verifying',
+      retryPayload: { type: 'rank', jobId: id, options: {} },
       detail: 'Verifying profiles and ranking new applicants…',
       progress: 40
     });
+    if (!networkStatus.isConnected) {
+      pipelineProgress.pauseForConnection(
+        taskId,
+        'Offline — ranking is queued and will run automatically once internet reconnects.'
+      );
+      ranking = false;
+      return;
+    }
     pipelineProgress.simulateRankingPhases(taskId, { includesVerify: true, isRerun: false });
     try {
       const res = await runRanking(id);
@@ -230,6 +240,13 @@
       );
     } catch (e) {
       if (e instanceof ApiError && e.isPageUnload) return;
+      if (isNetworkIssue(e)) {
+        pipelineProgress.pauseForConnection(
+          taskId,
+          'Connection lost during ranking — will automatically reconnect & re-run once back online.'
+        );
+        return;
+      }
       const detail = e instanceof ApiError ? e.message : 'Ranking failed';
       pipelineProgress.fail(taskId, detail, `${resolvedJobName()} · Ranking failed`);
     } finally {
@@ -295,21 +312,21 @@
     </p>
   </div>
 
-  <!-- Clear 4-step workflow guide -->
-  <ol class="grid gap-2.5 sm:grid-cols-4 text-xs">
+  <!-- Clean 4-step workflow guide -->
+  <ol class="grid gap-3 sm:grid-cols-4 text-xs">
     {#each [
       ['1', 'Upload CVs', 'PDF, DOCX, JPG or PNG up to 10 MB'],
       ['2', 'AI Analysis', 'Extracts skills, experience & education'],
       ['3', 'Verification', 'Checks email MX, authenticity & links'],
       ['4', 'Rank & Notify', 'Scores candidates — persists across refresh']
     ] as [num, title, desc]}
-      <li class="flex items-start gap-2.5 rounded-xl border border-border bg-card px-3.5 py-2.5 shadow-2xs">
-        <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-bold text-primary">
+      <li class="flex items-start gap-2.5 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+        <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-700">
           {num}
         </span>
         <div class="min-w-0">
-          <div class="font-semibold text-foreground">{title}</div>
-          <div class="text-[11px] text-muted-foreground leading-snug">{desc}</div>
+          <div class="font-semibold text-slate-900">{title}</div>
+          <div class="mt-0.5 text-[11px] text-slate-500 leading-snug">{desc}</div>
         </div>
       </li>
     {/each}

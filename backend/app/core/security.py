@@ -123,6 +123,8 @@ def verify_google_id_token(token: str) -> Dict[str, Any]:
     try:
         request = google_requests.Request()
         audience = settings.GOOGLE_CLIENT_ID.strip() if settings.GOOGLE_CLIENT_ID else None
+        if not audience and settings.ENVIRONMENT.casefold() == "production":
+            raise UnauthorizedException("Google Sign-In is not configured on this server")
         id_info = id_token.verify_oauth2_token(
             token.strip(),
             request,

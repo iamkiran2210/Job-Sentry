@@ -18,11 +18,20 @@ frontend/build/
 
 # Environment files
 .env
+.env.fly
+.env.gcp
+.env.production
 backend/.env
 frontend/.env
+deploy/fly/.env.fly
+deploy/fly/*.env
+deploy/gcp/.env.gcp
+deploy/gcp/*.env
 !.env.example
 !backend/.env.example
 !frontend/.env.example
+!deploy/fly/.env.fly.example
+!deploy/gcp/.env.gcp.example
 
 # Pytest / Ruff / Coverage
 .pytest_cache/
@@ -36,8 +45,12 @@ htmlcov/
 *.swp
 *.swo
 
-# Local Databases, Dumps & Storage
+# Local Databases, Dumps, Keys & Storage
 *.db
 *.sqlite3
 *.dump
+*.sql
+*.pem
+*.key
+*.p12
 backend/var/

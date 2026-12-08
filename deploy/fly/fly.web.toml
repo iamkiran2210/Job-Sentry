@@ -1,0 +1,43 @@
+# =============================================================================
+# Job Sentry Frontend (SvelteKit Static SPA + Nginx Proxy) — Fly.io Config
+# =============================================================================
+# Proxies /api/*, /health, /ready directly to the backend over Fly.io's
+# encrypted private 6PN network (`http://<api-app>.internal:8000`).
+#
+# Usage:
+#   fly deploy -c deploy/fly/fly.web.toml --dockerfile frontend/Dockerfile frontend
+# Or run the guided script:
+#   ./scripts/deploy_fly.sh
+# =============================================================================
+
+app = "job-sentry-web"
+primary_region = "sin"
+
+[build]
+  dockerfile = "../../frontend/Dockerfile"
+  [build.args]
+    # Keep empty so frontend calls same-origin `/api/v1/...` via Nginx -> 6PN private backend
+    PUBLIC_API_BASE_URL = ""
+    PUBLIC_SCORE_SCALE = "100"
+
+[env]
+  # Update if you rename the API app in fly.api.toml
+  BACKEND_UPSTREAM = "http://job-sentry-api.internal:8000"
+
+[http_service]
+  internal_port = 80
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "20s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/nginx-health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

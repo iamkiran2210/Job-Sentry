@@ -5,15 +5,18 @@
     getRankingHistory,
     getRanking,
     runRanking,
+    notifyJobCandidates,
     listApplicants,
     applicantView,
     deleteApplication
   } from '$lib/services/applications';
   import { getJob } from '$lib/services/jobs';
+  import { getCompany } from '$lib/services/company';
   import { ApiError } from '$lib/services/api-client';
   import { toast } from '$lib/stores/toast.svelte';
   import { confirmDialog } from '$lib/stores/confirm.svelte';
-  import { pipelineProgress } from '$lib/stores/pipeline-progress.svelte';
+  import { isNetworkIssue, pipelineProgress } from '$lib/stores/pipeline-progress.svelte';
+  import { networkStatus } from '$lib/stores/network.svelte';
   import { toastError } from '$lib/errors';
   import Skeleton from '$lib/components/Skeleton.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
@@ -68,19 +71,21 @@
     Filter,
     X,
     PieChart,
-    UploadCloud
+    UploadCloud,
+    Mail
   } from '@lucide/svelte';
 
   const id = page.params.jobId!;
   const SIZE = 25;
   let jobTitle = $state('');
+  let companySenderEmail = $state('');
   let data = $state<RankingPage | null>(null);
   let names = $state<Record<string, string>>({});
   let emails = $state<Record<string, string>>({});
   let st = $state<'loading' | 'ready' | 'error'>('loading');
   let msg = $state('');
   let busy = $state(false);
-  let busyAction = $state<'rank' | 'force' | 'selected' | 'individual' | null>(null);
+  let busyAction = $state<'rank' | 'force' | 'selected' | 'individual' | 'notify' | null>(null);
   let busyAppId = $state<string | null>(null);
   let deletingAppId = $state<string | null>(null);
   let exporting = $state<'csv' | 'xlsx' | null>(null);
@@ -114,6 +119,11 @@
 
   getJob(id)
     .then((j) => (jobTitle = j.title))
+    .catch(() => {});
+  getCompany()
+    .then((c) => {
+      if (typeof c?.notification_email === 'string') companySenderEmail = c.notification_email;
+    })
     .catch(() => {});
 
   const loadHistory = () =>
@@ -177,6 +187,17 @@
     }
   });
 
+  // Auto-reload ranking page when internet connectivity is restored after a load failure
+  let lastHandledReconnectAt = 0;
+  $effect(() => {
+    const at = networkStatus.lastReconnectedAt;
+    if (at > lastHandledReconnectAt && st === 'error' && !busy) {
+      lastHandledReconnectAt = at;
+      load();
+      loadHistory();
+    }
+  });
+
   async function executeRank(
     opts: { force?: boolean; applicationIds?: string[]; useFilters?: boolean },
     action: 'rank' | 'force' | 'selected' | 'individual',
@@ -197,6 +218,18 @@
           : action === 'individual'
             ? 'individual'
             : 'rank';
+    const runOptions = {
+      force: opts.force ?? false,
+      forceVerify,
+      decisionAgent,
+      minAcceptThreshold: num(minAcceptThreshold) ?? undefined,
+      autoApplyDecisions,
+      applicationIds: opts.applicationIds,
+      eligibility: opts.useFilters && runElig !== 'all' ? runElig : undefined,
+      minPercent: opts.useFilters ? (num(runMin) ?? undefined) : undefined,
+      maxPercent: opts.useFilters ? (num(runMax) ?? undefined) : undefined,
+      limit: opts.useFilters ? runLimit : Math.max(runLimit, applicantCount ?? 50)
+    };
     const taskId = pipelineProgress.start({
       jobId: id,
       jobName: resolvedJob,
@@ -205,6 +238,7 @@
       subject: singleLabel,
       includeNotify: autoApplyDecisions,
       runCountBefore: history.length,
+      retryPayload: { type: 'rank', jobId: id, options: runOptions },
       detail:
         action === 'individual' && singleLabel
           ? `Analyzing & scoring ${singleLabel}…`
@@ -216,6 +250,16 @@
       progress: 18,
       notify: true
     });
+    if (!networkStatus.isConnected) {
+      pipelineProgress.pauseForConnection(
+        taskId,
+        'Offline — ranking is queued and will run automatically once internet reconnects.'
+      );
+      busy = false;
+      busyAction = null;
+      busyAppId = null;
+      return;
+    }
     pipelineProgress.simulateRankingPhases(taskId, {
       includesVerify: forceVerify || !opts.force,
       includeNotify: autoApplyDecisions,
@@ -224,18 +268,7 @@
     });
 
     try {
-      const res = await runRanking(id, {
-        force: opts.force ?? false,
-        forceVerify,
-        decisionAgent,
-        minAcceptThreshold: num(minAcceptThreshold) ?? undefined,
-        autoApplyDecisions,
-        applicationIds: opts.applicationIds,
-        eligibility: opts.useFilters && runElig !== 'all' ? runElig : undefined,
-        minPercent: opts.useFilters ? (num(runMin) ?? undefined) : undefined,
-        maxPercent: opts.useFilters ? (num(runMax) ?? undefined) : undefined,
-        limit: opts.useFilters ? runLimit : Math.max(runLimit, applicantCount ?? 50)
-      });
+      const res = await runRanking(id, runOptions);
       showRun = false;
       pg = 1;
       runSel = 'latest';
@@ -248,6 +281,8 @@
       const notifResults = Array.isArray(res?.notification_results)
         ? (res.notification_results as { channel?: string; reason?: string }[])
         : [];
+      const notifSkipped = notifResults.filter((n) => n.channel === 'skipped').length;
+      const notifOutbox = notifResults.filter((n) => n.channel === 'audit_outbox').length;
       if (verifiedCount > 0) {
         toast.info(
           `${resolvedJob} · Verified`,
@@ -256,13 +291,17 @@
       }
       const verSuffix = verifiedCount > 0 ? ` Verified ${verifiedCount} applicant(s).` : '';
       const autoSuffix = autoApplyDecisions
-        ? autoApplied > 0 || notifSent > 0 || notifFailed > 0
+        ? autoApplied > 0 || notifSent > 0 || notifFailed > 0 || notifSkipped > 0 || notifOutbox > 0
           ? ` Auto-applied ${autoApplied} status update(s)` +
             (notifSent > 0
               ? ` and emailed ${notifSent} via SendPulse.`
               : notifFailed > 0
                 ? ` (${notifFailed} email(s) failed — check SendPulse config).`
-                : ' (notifications logged to Audit Outbox).')
+                : notifOutbox > 0
+                  ? ` (${notifOutbox} logged to Audit Outbox).`
+                  : notifSkipped > 0
+                    ? ` (${notifSkipped} skipped — missing or invalid candidate email).`
+                    : '.')
           : ' Auto-apply checked all applicants (no status changes or new notifications needed).'
         : '';
       if (notifFailed > 0) {
@@ -302,6 +341,13 @@
       }
     } catch (e) {
       if (e instanceof ApiError && e.isPageUnload) return;
+      if (isNetworkIssue(e)) {
+        pipelineProgress.pauseForConnection(
+          taskId,
+          'Connection lost during ranking — will automatically reconnect & re-run once back online.'
+        );
+        return;
+      }
       const detail = e instanceof ApiError ? e.message : 'Ranking failed';
       pipelineProgress.fail(taskId, detail, `${resolvedJob} · Ranking failed`);
     } finally {
@@ -318,6 +364,110 @@
     picked.length > 0 && executeRank({ force: true, applicationIds: [...picked] }, 'selected');
   const rankIndividual = (appId: string) =>
     appId && executeRank({ force: true, applicationIds: [appId] }, 'individual', appId);
+
+  const shortlistedCount = $derived(
+    (data?.items ?? []).filter((i) => i.status === 'shortlisted').length
+  );
+  const rejectedCount = $derived(
+    (data?.items ?? []).filter((i) => i.status === 'rejected').length
+  );
+  const decidedCount = $derived(shortlistedCount + rejectedCount);
+
+  async function notifyDecidedCandidates(applicationIds?: string[]) {
+    if (busy) return;
+    const resolvedJob = jobTitle || 'Applicant Ranking';
+    const isScoped = !!applicationIds?.length;
+    const senderNote = companySenderEmail
+      ? ` Emails will be sent from ${companySenderEmail}.`
+      : ' Tip: set your company sender email in Company settings.';
+    const ok = await confirmDialog({
+      title: isScoped ? 'Send status emails to selected candidates?' : 'Send status emails to all decided candidates?',
+      message: isScoped
+        ? `Send professional selection-process emails to selected candidates who have a Shortlisted or Rejected status for ${resolvedJob}.${senderNote} No internal scores are included.`
+        : `Send professional selection-process emails to all Shortlisted (${shortlistedCount}) and Rejected (${rejectedCount}) candidates for ${resolvedJob}.${senderNote} No internal scores are included.`,
+      confirmLabel: 'Send emails'
+    });
+    if (!ok) return;
+
+    busy = true;
+    busyAction = 'notify';
+    const taskId = pipelineProgress.start({
+      jobId: id,
+      jobName: resolvedJob,
+      kind: 'notify',
+      stage: 'notifying',
+      includeNotify: true,
+      retryPayload: { type: 'notify_job', jobId: id, applicationIds },
+      detail: 'Sending selection status emails to shortlisted & rejected candidates…',
+      progress: 35,
+      notify: true
+    });
+    if (!networkStatus.isConnected) {
+      pipelineProgress.pauseForConnection(
+        taskId,
+        'Offline — candidate status emails are queued and will send automatically once internet reconnects.'
+      );
+      busy = false;
+      busyAction = null;
+      return;
+    }
+
+    try {
+      const res = await notifyJobCandidates(id, {
+        application_ids: applicationIds,
+        statuses: ['shortlisted', 'rejected']
+      });
+      if (res.total_targeted === 0) {
+        pipelineProgress.complete(
+          taskId,
+          'No shortlisted or rejected candidates found to notify.',
+          { title: `No emails sent · ${resolvedJob}`, showViewAction: false }
+        );
+      } else if (res.notifications_failed > 0) {
+        const firstErr =
+          res.notification_results.find(
+            (n) => n.channel === 'sendpulse_failed' || n.channel === 'smtp_failed'
+          )?.reason ?? 'Check SendPulse settings.';
+        pipelineProgress.fail(
+          taskId,
+          `Sent ${res.notifications_sent} of ${res.total_targeted} email(s); ${res.notifications_failed} failed: ${firstErr}`,
+          `${resolvedJob} · Email notification issue`
+        );
+      } else {
+        const outboxCount = res.notification_results.filter((n) => n.channel === 'audit_outbox').length;
+        const parts: string[] = [];
+        if (res.notifications_sent > 0) {
+          parts.push(
+            `Emailed ${res.notifications_sent} candidate${res.notifications_sent === 1 ? '' : 's'} (${res.shortlisted_targeted} shortlisted, ${res.rejected_targeted} rejected).`
+          );
+        } else if (outboxCount > 0) {
+          parts.push(`Recorded ${outboxCount} email(s) in Audit Outbox.`);
+        }
+        if (res.notifications_skipped > 0) {
+          parts.push(`${res.notifications_skipped} skipped (missing or invalid email).`);
+        }
+        pipelineProgress.complete(
+          taskId,
+          parts.join(' ') || `Processed ${res.total_targeted} candidate status notification(s).`,
+          { title: `Status emails sent · ${resolvedJob}`, showViewAction: false }
+        );
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.isPageUnload) return;
+      if (isNetworkIssue(e)) {
+        pipelineProgress.pauseForConnection(
+          taskId,
+          'Connection lost while sending emails — will retry automatically once back online.'
+        );
+        return;
+      }
+      const detail = e instanceof ApiError ? e.message : 'Could not send status emails';
+      pipelineProgress.fail(taskId, detail, `${resolvedJob} · Notification failed`);
+    } finally {
+      busy = false;
+      busyAction = null;
+    }
+  }
 
   async function removeApplication(appId: string, label: string) {
     if (busy || deletingAppId) return;
@@ -568,6 +718,22 @@
         {:else}
           <RefreshCw class="mr-1.5 size-4" />
           Re-score all
+        {/if}
+      </Button>
+
+      <Button
+        variant="outline"
+        disabled={busy || decidedCount === 0}
+        onclick={() => notifyDecidedCandidates()}
+        class="font-medium"
+        title="Send selection-process emails to all shortlisted and rejected candidates"
+      >
+        {#if busy && busyAction === 'notify'}
+          <Loader2 class="mr-1.5 size-4 animate-spin" />
+          Sending…
+        {:else}
+          <Mail class="mr-1.5 size-4" />
+          Notify status{decidedCount > 0 ? ` (${decidedCount})` : ''}
         {/if}
       </Button>
 

@@ -101,9 +101,37 @@ export async function deleteAccount(): Promise<Record<string, unknown>> {
 export const register = (name: string, email: string, password: string) =>
   api<unknown>('/auth/register', { method: 'POST', auth: false, body: JSON.stringify({ name, email, password }) });
 
+export interface GoogleAuthConfig {
+  enabled: boolean;
+  client_id: string | null;
+}
+
+let cachedGoogleConfig: Promise<GoogleAuthConfig> | null = null;
+
 /**
- * Google. `/auth/google` is for existing users; `/auth/sign/google` registers new recruiters (per the API reference).
- * The login button tries the first and falls back to the second when the account is not recognised.
+ * Fetches runtime Google Sign-In configuration from the backend so frontend and backend
+ * always verify against the exact same OAuth Web Client ID without rebuilding static assets.
+ */
+export function getGoogleAuthConfig(fallbackClientId = ''): Promise<GoogleAuthConfig> {
+  const cleanFallback = fallbackClientId.trim();
+  if (!cachedGoogleConfig) {
+    cachedGoogleConfig = api<GoogleAuthConfig>('/auth/google/config', { auth: false })
+      .then((cfg) => {
+        const cid = (cfg?.client_id || cleanFallback).trim();
+        return { enabled: Boolean(cid), client_id: cid || null };
+      })
+      .catch(() => ({
+        enabled: Boolean(cleanFallback),
+        client_id: cleanFallback || null
+      }));
+  }
+  return cachedGoogleConfig;
+}
+
+/**
+ * Google Sign-In / Sign-Up.
+ * `/auth/sign/google` is the public endpoint that authenticates existing users and registers new ones.
+ * `/auth/google` is reserved for already-authenticated account linking.
  */
 async function googleAuth(path: '/auth/google' | '/auth/sign/google', id_token: string): Promise<User> {
   invalidateSessionCache();
@@ -113,8 +141,7 @@ async function googleAuth(path: '/auth/google' | '/auth/sign/google', id_token: 
   return await verifySession();
 }
 export async function loginWithGoogle(id_token: string): Promise<User> {
-  try { return await googleAuth('/auth/google', id_token); }
-  catch (e) { if (e instanceof ApiError && [401, 403, 404, 409, 422].includes(e.status)) return await googleAuth('/auth/sign/google', id_token); else throw e; }
+  return await googleAuth('/auth/sign/google', id_token);
 }
 export const signUpWithGoogle = (id_token: string): Promise<User> => googleAuth('/auth/sign/google', id_token);
 

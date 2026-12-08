@@ -1,3 +1,4 @@
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_active_user, require_company_admin
 from app.models.user import User
@@ -52,6 +53,26 @@ async def register_admin(
         data=UserResponse.model_validate(user).model_dump(mode="json"),
         message="User registered successfully",
         status_code=status.HTTP_201_CREATED,
+    )
+
+
+@router.get(
+    "/google/config",
+    status_code=status.HTTP_200_OK,
+    summary="Public Google Sign-In runtime configuration",
+    description="Returns whether Google Sign-In is enabled and the public OAuth Web Client ID.",
+)
+async def get_google_auth_config():
+    client_id = (settings.GOOGLE_CLIENT_ID or "").strip()
+    is_valid = bool(
+        client_id
+        and not client_id.startswith("your-")
+        and client_id.endswith(".apps.googleusercontent.com")
+    )
+    return success_response(
+        data={"enabled": is_valid, "client_id": client_id if is_valid else None},
+        message="Google Sign-In configuration retrieved",
+        status_code=status.HTTP_200_OK,
     )
 
 

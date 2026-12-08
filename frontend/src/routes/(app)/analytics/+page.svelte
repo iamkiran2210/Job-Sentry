@@ -5,28 +5,19 @@
   import AutoViz from '$lib/components/AutoViz.svelte';
   import { toastError } from '$lib/errors';
   import { humanize, isObj, fmtScore } from '$lib/utils';
-  import { colorForLabel, colorForRatio, kpiAccent } from '$lib/viz-colors';
   import type { Job } from '$lib/types/job';
 
-  import * as Tabs from '$lib/components/ui/tabs';
   import * as Select from '$lib/components/ui/select';
   import * as Table from '$lib/components/ui/table';
-  import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
-  import { Badge } from '$lib/components/ui/badge';
   import { Alert, AlertTitle, AlertDescription } from '$lib/components/ui/alert';
   import {
     RefreshCw,
     AlertCircle,
     Database,
-    LayoutGrid,
-    Briefcase,
-    Users,
-    Sparkles,
-    GitBranch,
     X,
-    ExternalLink
+    ArrowUpRight
   } from '@lucide/svelte';
 
   const SORTS = [
@@ -93,7 +84,6 @@
     if (which === 'from') from = value;
     else to = value;
     preset = 'custom';
-    // Prevent invalid inverted ranges (start > end) before hitting the API
     if (from && to && from > to) {
       if (which === 'from') to = from;
       else from = to;
@@ -142,7 +132,6 @@
     load();
   };
 
-  // Typed helpers for purpose-built Jobs & Skills views
   interface JobMetricRow {
     id: string;
     title: string;
@@ -212,24 +201,24 @@
     return {
       cards: [
         {
-          label: 'Total Applications',
-          value: String(totalApps),
+          label: 'Total applications',
+          value: totalApps.toLocaleString(),
           sub: `${analyzed} analyzed · ${rejected} rejected`
         },
         {
-          label: 'Open Jobs',
-          value: String(openJobs),
-          sub: jobId === 'all' ? 'Active openings in company' : 'Selected job filter'
+          label: 'Open roles',
+          value: openJobs.toLocaleString(),
+          sub: jobId === 'all' ? 'Active openings in workspace' : 'Selected job filter'
         },
         {
           label: 'Shortlisted',
-          value: String(shortlisted),
+          value: shortlisted.toLocaleString(),
           sub: totalApps > 0 ? `${Math.round((shortlisted / totalApps) * 100)}% shortlist rate` : 'No applicants in range'
         },
         {
-          label: 'Average Score',
+          label: 'Average score',
           value: totalApps > 0 ? fmtScore(avgScore) : '—',
-          sub: totalApps > 0 ? `Median ${fmtScore(medianScore)} · ${reviewPct}% need review` : 'No scored applicants'
+          sub: totalApps > 0 ? `Median ${fmtScore(medianScore)} · ${reviewPct}% to review` : 'No scored applicants'
         }
       ],
       charts: {
@@ -240,192 +229,196 @@
   });
 </script>
 
-<div class="space-y-5">
-  <!-- Clean Header + Action Toolbar -->
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+<div class="mx-auto max-w-6xl space-y-7 pb-6">
+  <!-- Minimal Header -->
+  <header class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
     <div class="space-y-1">
-      <h1 class="text-3xl font-bold tracking-tight text-foreground">Analytics</h1>
-      <p class="text-sm text-muted-foreground">
-        Recruitment KPIs, pipeline velocity, and skill coverage
-      </p>
+      <p class="text-xs font-medium text-slate-500">Reporting &amp; insights</p>
+      <h1 class="text-2xl font-semibold tracking-tight text-slate-900 sm:text-[28px]">Analytics</h1>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2 shrink-0">
-      <Button variant="outline" size="sm" onclick={load} disabled={st === 'loading'}>
-        <RefreshCw class="mr-1.5 size-3.5 {st === 'loading' ? 'animate-spin' : ''}" />
-        Refresh
-      </Button>
-      <Button variant="outline" size="sm" href="/data?tab=kpis">
-        <Database class="mr-1.5 size-3.5" />
+    <div class="flex flex-wrap items-center gap-2.5">
+      <Button
+        variant="outline"
+        size="sm"
+        href="/data?tab=kpis"
+        class="rounded-full border-slate-200/90 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-none"
+      >
+        <Database class="mr-1.5 size-3.5 text-slate-400" />
         Data Explorer
       </Button>
+      <button
+        type="button"
+        onclick={load}
+        disabled={st === 'loading'}
+        aria-label="Refresh analytics"
+        class="inline-flex size-8 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 cursor-pointer"
+      >
+        <RefreshCw class="size-3.5 {st === 'loading' ? 'animate-spin' : ''}" />
+      </button>
     </div>
-  </div>
+  </header>
 
-  <!-- Unified Tabs & Streamlined Filter Bar -->
-  <Card class="border-border bg-card shadow-xs">
-    <CardContent class="p-4 space-y-3.5">
-      <Tabs.Root value={tab} onValueChange={(v) => pick(v as Tab)}>
-        <Tabs.List class="grid grid-cols-2 sm:grid-cols-5 w-full h-auto">
-          {#each TABS as t}
-            <Tabs.Trigger value={t} class="capitalize gap-1.5 py-2 text-xs sm:text-sm">
-              {#if t === 'overview'}
-                <LayoutGrid class="size-3.5 hidden sm:inline" />
-              {:else if t === 'jobs'}
-                <Briefcase class="size-3.5 hidden sm:inline" />
-              {:else if t === 'candidates'}
-                <Users class="size-3.5 hidden sm:inline" />
-              {:else if t === 'skills'}
-                <Sparkles class="size-3.5 hidden sm:inline" />
-              {:else}
-                <GitBranch class="size-3.5 hidden sm:inline" />
-              {/if}
-              <span>{humanize(t)}</span>
-            </Tabs.Trigger>
+  <!-- Signature HelloBonsai Clean Underline Navigation Tabs -->
+  <div class="space-y-4">
+    <nav class="flex items-center gap-6 overflow-x-auto border-b border-slate-200/80 no-scrollbar" aria-label="Analytics sections">
+      {#each TABS as t}
+        {@const active = tab === t}
+        <button
+          type="button"
+          onclick={() => pick(t)}
+          class={`relative pb-3 text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            active
+              ? 'text-slate-900 after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:rounded-full after:bg-[#00b289]'
+              : 'text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          {humanize(t)}
+        </button>
+      {/each}
+    </nav>
+
+    <!-- Single Minimal Filter Strip -->
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.02)]">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="inline-flex items-center rounded-full border border-slate-200/80 bg-slate-50/70 p-0.5">
+          {#each (['7d', '30d', '90d'] as const) as p}
+            <button
+              type="button"
+              onclick={() => applyPreset(p)}
+              class={`rounded-full px-3 py-1 text-xs font-medium transition-all cursor-pointer ${
+                preset === p ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              {p}
+            </button>
           {/each}
-        </Tabs.List>
-      </Tabs.Root>
-
-      <!-- Single Aligned Filter Row -->
-      <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-border/60">
-        <!-- Date Range Presets + Inputs -->
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="inline-flex items-center rounded-lg border border-border bg-muted/30 p-0.5">
-            {#each (['7d', '30d', '90d'] as const) as p}
-              <button
-                type="button"
-                onclick={() => applyPreset(p)}
-                class={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                  preset === p ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {p}
-              </button>
-            {/each}
-          </div>
-
-          <div class="flex items-center gap-1.5">
-            <Input
-              id="from-date"
-              aria-label="From date"
-              type="date"
-              max={to || todayIso}
-              value={from}
-              onchange={(e) => onDateChange('from', (e.currentTarget as HTMLInputElement).value)}
-              class="h-8 w-[136px] text-xs"
-            />
-            <span class="text-xs text-muted-foreground">–</span>
-            <Input
-              id="to-date"
-              aria-label="To date"
-              type="date"
-              min={from || undefined}
-              max={todayIso}
-              value={to}
-              onchange={(e) => onDateChange('to', (e.currentTarget as HTMLInputElement).value)}
-              class="h-8 w-[136px] text-xs"
-            />
-          </div>
         </div>
 
-        <!-- Contextual Controls -->
-        <div class="flex flex-wrap items-center gap-2">
-          {#if tab !== 'jobs'}
-            <div class="w-44">
-              <Select.Root type="single" bind:value={jobId} onValueChange={() => load()}>
-                <Select.Trigger aria-label="Filter by job" class="h-8 text-xs w-full">
-                  {jobId === 'all' ? 'All jobs' : (jobs.find((j) => j.id === jobId)?.title ?? 'Selected job')}
-                </Select.Trigger>
-                <Select.Content>
-                  <Select.Item value="all">All jobs</Select.Item>
-                  {#each jobs as j}
-                    <Select.Item value={j.id}>{j.title}</Select.Item>
-                  {/each}
-                </Select.Content>
-              </Select.Root>
-            </div>
-          {/if}
-
-          {#if tab === 'overview'}
-            <div class="w-32">
-              <Select.Root type="single" bind:value={interval} onValueChange={() => load()}>
-                <Select.Trigger aria-label="Group interval" class="h-8 text-xs w-full capitalize">
-                  By {humanize(interval)}
-                </Select.Trigger>
-                <Select.Content>
-                  {#each ['day', 'week', 'month'] as i}
-                    <Select.Item value={i}>By {humanize(i)}</Select.Item>
-                  {/each}
-                </Select.Content>
-              </Select.Root>
-            </div>
-          {/if}
-
-          {#if tab === 'jobs'}
-            <div class="w-40">
-              <Select.Root
-                type="single"
-                bind:value={sortField}
-                onValueChange={() => {
-                  pg = 1;
-                  load();
-                }}
-              >
-                <Select.Trigger aria-label="Sort jobs by" class="h-8 text-xs w-full">
-                  Sort: {SORTS.find(([v]) => v === sortField)?.[1] ?? sortField}
-                </Select.Trigger>
-                <Select.Content>
-                  {#each SORTS as [v, l]}
-                    <Select.Item value={v}>{l}</Select.Item>
-                  {/each}
-                </Select.Content>
-              </Select.Root>
-            </div>
-
-            <div class="w-32">
-              <Select.Root
-                type="single"
-                bind:value={sortDir}
-                onValueChange={() => {
-                  pg = 1;
-                  load();
-                }}
-              >
-                <Select.Trigger aria-label="Sort order" class="h-8 text-xs w-full">
-                  {sortDir === 'desc' ? 'High → Low' : 'Low → High'}
-                </Select.Trigger>
-                <Select.Content>
-                  <Select.Item value="desc">High → Low</Select.Item>
-                  <Select.Item value="asc">Low → High</Select.Item>
-                </Select.Content>
-              </Select.Root>
-            </div>
-          {/if}
-
-          {#if tab === 'skills'}
-            <div class="w-28">
-              <Select.Root type="single" bind:value={limit} onValueChange={() => load()}>
-                <Select.Trigger aria-label="Top skills limit" class="h-8 text-xs w-full">
-                  Top {limit}
-                </Select.Trigger>
-                <Select.Content>
-                  {#each ['5', '10', '20', '50'] as n}
-                    <Select.Item value={n}>Top {n}</Select.Item>
-                  {/each}
-                </Select.Content>
-              </Select.Root>
-            </div>
-          {/if}
-
-          {#if hasCustomFilters}
-            <Button variant="ghost" size="sm" class="h-8 px-2 text-xs text-muted-foreground" onclick={resetFilters}>
-              <X class="mr-1 size-3.5" /> Reset
-            </Button>
-          {/if}
+        <div class="flex items-center gap-1.5">
+          <Input
+            id="from-date"
+            aria-label="From date"
+            type="date"
+            max={to || todayIso}
+            value={from}
+            onchange={(e) => onDateChange('from', (e.currentTarget as HTMLInputElement).value)}
+            class="h-8 w-[132px] rounded-lg border-slate-200/90 bg-white text-xs text-slate-700"
+          />
+          <span class="text-xs text-slate-400">–</span>
+          <Input
+            id="to-date"
+            aria-label="To date"
+            type="date"
+            min={from || undefined}
+            max={todayIso}
+            value={to}
+            onchange={(e) => onDateChange('to', (e.currentTarget as HTMLInputElement).value)}
+            class="h-8 w-[132px] rounded-lg border-slate-200/90 bg-white text-xs text-slate-700"
+          />
         </div>
       </div>
-    </CardContent>
-  </Card>
+
+      <div class="flex flex-wrap items-center gap-2">
+        {#if tab !== 'jobs'}
+          <div class="w-44">
+            <Select.Root type="single" bind:value={jobId} onValueChange={() => load()}>
+              <Select.Trigger aria-label="Filter by job" class="h-8 w-full rounded-lg border-slate-200/90 bg-white text-xs text-slate-700">
+                {jobId === 'all' ? 'All jobs' : (jobs.find((j) => j.id === jobId)?.title ?? 'Selected job')}
+              </Select.Trigger>
+              <Select.Content>
+                <Select.Item value="all">All jobs</Select.Item>
+                {#each jobs as j}
+                  <Select.Item value={j.id}>{j.title}</Select.Item>
+                {/each}
+              </Select.Content>
+            </Select.Root>
+          </div>
+        {/if}
+
+        {#if tab === 'overview'}
+          <div class="w-32">
+            <Select.Root type="single" bind:value={interval} onValueChange={() => load()}>
+              <Select.Trigger aria-label="Group interval" class="h-8 w-full rounded-lg border-slate-200/90 bg-white text-xs capitalize text-slate-700">
+                By {humanize(interval)}
+              </Select.Trigger>
+              <Select.Content>
+                {#each ['day', 'week', 'month'] as i}
+                  <Select.Item value={i}>By {humanize(i)}</Select.Item>
+                {/each}
+              </Select.Content>
+            </Select.Root>
+          </div>
+        {/if}
+
+        {#if tab === 'jobs'}
+          <div class="w-40">
+            <Select.Root
+              type="single"
+              bind:value={sortField}
+              onValueChange={() => {
+                pg = 1;
+                load();
+              }}
+            >
+              <Select.Trigger aria-label="Sort jobs by" class="h-8 w-full rounded-lg border-slate-200/90 bg-white text-xs text-slate-700">
+                Sort: {SORTS.find(([v]) => v === sortField)?.[1] ?? sortField}
+              </Select.Trigger>
+              <Select.Content>
+                {#each SORTS as [v, l]}
+                  <Select.Item value={v}>{l}</Select.Item>
+                {/each}
+              </Select.Content>
+            </Select.Root>
+          </div>
+
+          <div class="w-32">
+            <Select.Root
+              type="single"
+              bind:value={sortDir}
+              onValueChange={() => {
+                pg = 1;
+                load();
+              }}
+            >
+              <Select.Trigger aria-label="Sort order" class="h-8 w-full rounded-lg border-slate-200/90 bg-white text-xs text-slate-700">
+                {sortDir === 'desc' ? 'High → Low' : 'Low → High'}
+              </Select.Trigger>
+              <Select.Content>
+                <Select.Item value="desc">High → Low</Select.Item>
+                <Select.Item value="asc">Low → High</Select.Item>
+              </Select.Content>
+            </Select.Root>
+          </div>
+        {/if}
+
+        {#if tab === 'skills'}
+          <div class="w-28">
+            <Select.Root type="single" bind:value={limit} onValueChange={() => load()}>
+              <Select.Trigger aria-label="Top skills limit" class="h-8 w-full rounded-lg border-slate-200/90 bg-white text-xs text-slate-700">
+                Top {limit}
+              </Select.Trigger>
+              <Select.Content>
+                {#each ['5', '10', '20', '50'] as n}
+                  <Select.Item value={n}>Top {n}</Select.Item>
+                {/each}
+              </Select.Content>
+            </Select.Root>
+          </div>
+        {/if}
+
+        {#if hasCustomFilters}
+          <button
+            type="button"
+            onclick={resetFilters}
+            class="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+          >
+            <X class="size-3.5" /> Reset
+          </button>
+        {/if}
+      </div>
+    </div>
+  </div>
 
   <!-- Main Content Area -->
   {#if st === 'loading'}
@@ -434,7 +427,7 @@
     <Alert variant="destructive">
       <AlertCircle class="size-4" />
       <AlertTitle>Cannot load analytics</AlertTitle>
-      <AlertDescription class="flex items-center justify-between gap-4 mt-2">
+      <AlertDescription class="mt-2 flex items-center justify-between gap-4">
         <span>Could not retrieve reporting data for this view.</span>
         <Button variant="outline" size="sm" onclick={load}>
           <RefreshCw class="mr-1.5 size-3.5" /> Try again
@@ -442,134 +435,119 @@
       </AlertDescription>
     </Alert>
   {:else if tab === 'overview' && overviewPayload}
-    <!-- Purpose-built Overview Analytics View -->
     {@const ov = overviewPayload}
-    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {#each ov.cards as c, idx}
-        {@const acc = kpiAccent(c.label, idx)}
-        <Card class="border-border bg-card shadow-sm overflow-hidden transition-shadow hover:shadow-md" style={`border-top: 3px solid ${acc.hex}`}>
-          <CardContent class="p-4 flex flex-col justify-between h-full">
-            <div>
-              <div class="flex items-center justify-between gap-2">
-                <div class="text-2xl font-bold tabular-nums" style={`color: ${acc.hex}`}>{c.value}</div>
-                <span
-                  class="h-2.5 w-2.5 rounded-full shrink-0"
-                  style={`background: ${acc.dot}; box-shadow: 0 0 0 4px ${acc.hex}1F`}
-                  aria-hidden="true"
-                ></span>
-              </div>
-              <div class="mt-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{c.label}</div>
-            </div>
-            <p class="mt-2 pt-2 border-t border-border/60 text-xs text-muted-foreground truncate">{c.sub}</p>
-          </CardContent>
-        </Card>
+    <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {#each ov.cards as c}
+        <div class="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <span class="text-xs font-medium text-slate-500">{c.label}</span>
+          <div class="mt-3 text-[28px] font-semibold leading-none tracking-tight text-slate-900 tabular-nums">
+            {c.value}
+          </div>
+          <p class="mt-3 truncate text-xs text-slate-500">{c.sub}</p>
+        </div>
       {/each}
+    </section>
+
+    <div class="rounded-2xl border border-slate-200/80 bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <AutoViz value={ov.charts} stats={false} rootTitle="Overview" />
     </div>
-    <AutoViz value={ov.charts} stats={false} rootTitle="Overview" />
   {:else if tab === 'jobs' && jobsPayload}
-    <!-- Purpose-built Jobs Analytics View -->
     {@const jp = jobsPayload}
-    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {#each [
-        ['Total Jobs', String(jp.total)],
-        ['Total Applications', String(jp.totalApps)],
-        ['Shortlisted', String(jp.totalShortlisted)],
-        ['Average Score', jp.avgScore !== null ? `${jp.avgScore.toFixed(1)}%` : '—']
-      ] as [label, val], idx}
-        {@const acc = kpiAccent(label, idx)}
-        <Card class="border-border bg-card shadow-sm overflow-hidden" style={`border-top: 3px solid ${acc.hex}`}>
-          <CardContent class="p-4 flex flex-col justify-between">
-            <div class="flex items-center justify-between gap-2">
-              <div class="text-2xl font-bold tabular-nums" style={`color: ${acc.hex}`}>{val}</div>
-              <span
-                class="h-2.5 w-2.5 rounded-full shrink-0"
-                style={`background: ${acc.dot}; box-shadow: 0 0 0 4px ${acc.hex}1F`}
-                aria-hidden="true"
-              ></span>
-            </div>
-            <div class="mt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</div>
-          </CardContent>
-        </Card>
+        ['Total roles', String(jp.total)],
+        ['Applications', jp.totalApps.toLocaleString()],
+        ['Shortlisted', jp.totalShortlisted.toLocaleString()],
+        ['Average score', jp.avgScore !== null ? `${jp.avgScore.toFixed(1)}%` : '—']
+      ] as [label, val]}
+        <div class="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <span class="text-xs font-medium text-slate-500">{label}</span>
+          <div class="mt-3 text-[28px] font-semibold leading-none tracking-tight text-slate-900 tabular-nums">
+            {val}
+          </div>
+        </div>
       {/each}
-    </div>
+    </section>
 
     {#if jp.items.length === 0}
-      <Card class="border-border bg-card shadow-sm">
-        <CardContent class="p-12 text-center text-sm text-muted-foreground">
-          No jobs found for the selected date range.
-        </CardContent>
-      </Card>
+      <div class="rounded-2xl border border-slate-200/80 bg-white p-14 text-center text-sm text-slate-500">
+        No jobs found for the selected date range.
+      </div>
     {:else}
-      <!-- Job Performance Comparison Table -->
-      <Card class="border-border bg-card shadow-sm overflow-hidden">
-        <CardHeader class="pb-3">
-          <CardTitle class="text-base font-semibold">Job Performance Breakdown</CardTitle>
-          <CardDescription class="text-xs">
-            Applicant volume, stage conversion, average score, and mandatory eligibility per role.
-          </CardDescription>
-        </CardHeader>
+      <!-- Minimal Bonsai-style Job Performance Table -->
+      <section class="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div class="border-b border-slate-100 px-6 py-4">
+          <h2 class="text-sm font-semibold text-slate-900">Role performance</h2>
+          <p class="mt-0.5 text-xs text-slate-500">Volume, stage conversion, average score, and mandatory fit</p>
+        </div>
+
         <div class="overflow-x-auto">
           <Table.Root>
             <Table.Header>
-              <Table.Row class="bg-muted/30">
-                <Table.Head class="text-left font-semibold text-foreground">Job Title</Table.Head>
-                <Table.Head class="text-center font-semibold text-foreground">Applications</Table.Head>
-                <Table.Head class="text-center font-semibold text-foreground">Analyzed</Table.Head>
-                <Table.Head class="text-center font-semibold text-foreground">Shortlisted</Table.Head>
-                <Table.Head class="text-center font-semibold text-foreground">Rejected</Table.Head>
-                <Table.Head class="text-left font-semibold text-foreground">Avg Score</Table.Head>
-                <Table.Head class="text-center font-semibold text-foreground">Mandatory Fit</Table.Head>
-                <Table.Head class="text-right font-semibold text-foreground">Open</Table.Head>
+              <Table.Row class="border-slate-100 bg-slate-50/60 hover:bg-slate-50/60">
+                <Table.Head class="px-6 py-3 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500">Role</Table.Head>
+                <Table.Head class="py-3 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">Applicants</Table.Head>
+                <Table.Head class="py-3 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">Analyzed</Table.Head>
+                <Table.Head class="py-3 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">Shortlisted</Table.Head>
+                <Table.Head class="py-3 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">Rejected</Table.Head>
+                <Table.Head class="py-3 text-left text-[11px] font-medium uppercase tracking-wider text-slate-500">Avg score</Table.Head>
+                <Table.Head class="py-3 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">Eligibility</Table.Head>
+                <Table.Head class="px-6 py-3 text-right text-[11px] font-medium uppercase tracking-wider text-slate-500"></Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>
               {#each jp.items as r (r.id)}
-                {@const scoreClr = r.avg_score !== null ? colorForRatio(r.avg_score / 100) : '#94A3B8'}
-                <Table.Row class="hover:bg-muted/30 transition-colors">
-                  <Table.Cell class="font-semibold text-foreground">
-                    <a href={`/jobs/${r.id}/applicants`} class="text-primary hover:underline">
+                <Table.Row class="border-slate-100 transition-colors hover:bg-slate-50/60">
+                  <Table.Cell class="px-6 py-3.5 font-medium text-slate-900">
+                    <a href={`/jobs/${r.id}/applicants`} class="hover:text-[#00b289] transition-colors">
                       {r.title}
                     </a>
                   </Table.Cell>
-                  <Table.Cell class="text-center font-semibold tabular-nums">{r.applications}</Table.Cell>
-                  <Table.Cell class="text-center tabular-nums text-indigo-600 font-medium">{r.analyzed}</Table.Cell>
-                  <Table.Cell class="text-center tabular-nums text-emerald-600 font-semibold">{r.shortlisted}</Table.Cell>
-                  <Table.Cell class="text-center tabular-nums text-rose-600 font-medium">{r.rejected}</Table.Cell>
-                  <Table.Cell>
+                  <Table.Cell class="py-3.5 text-center font-medium text-slate-900 tabular-nums">{r.applications}</Table.Cell>
+                  <Table.Cell class="py-3.5 text-center text-slate-600 tabular-nums">{r.analyzed}</Table.Cell>
+                  <Table.Cell class="py-3.5 text-center font-medium text-[#009c77] tabular-nums">{r.shortlisted}</Table.Cell>
+                  <Table.Cell class="py-3.5 text-center text-slate-500 tabular-nums">{r.rejected}</Table.Cell>
+                  <Table.Cell class="py-3.5">
                     {#if r.avg_score !== null}
-                      <div class="flex items-center gap-2 min-w-[110px]">
-                        <div class="h-2 w-14 rounded-full bg-muted overflow-hidden">
-                          <div class="h-full rounded-full" style={`width:${Math.min(100, Math.max(0, r.avg_score))}%; background:${scoreClr}`}></div>
+                      <div class="flex items-center gap-2.5 min-w-[110px]">
+                        <div class="h-1.5 w-14 overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            class="h-full rounded-full"
+                            style={`width:${Math.min(100, Math.max(0, r.avg_score))}%; background-color:${r.avg_score >= 70 ? '#00b289' : r.avg_score >= 45 ? '#2457d6' : '#94a3b8'}`}
+                          ></div>
                         </div>
-                        <span class="text-xs font-semibold tabular-nums" style={`color:${scoreClr}`}>
+                        <span class="text-xs font-medium text-slate-800 tabular-nums">
                           {fmtScore(r.avg_score)}
                         </span>
                       </div>
                     {:else}
-                      <span class="text-xs text-muted-foreground">—</span>
+                      <span class="text-xs text-slate-400">—</span>
                     {/if}
                   </Table.Cell>
-                  <Table.Cell class="text-center">
+                  <Table.Cell class="py-3.5 text-center">
                     <div class="inline-flex items-center gap-1.5 text-[11px] tabular-nums">
-                      <Badge variant="outline" class="border-emerald-200 bg-emerald-50 text-emerald-700 font-medium">
+                      <span class="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
                         {r.eligible} pass
-                      </Badge>
+                      </span>
                       {#if r.needs_review > 0}
-                        <Badge variant="outline" class="border-amber-200 bg-amber-50 text-amber-700 font-medium">
+                        <span class="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700">
                           {r.needs_review} rev
-                        </Badge>
+                        </span>
                       {/if}
                       {#if r.potentially_ineligible > 0}
-                        <Badge variant="outline" class="border-rose-200 bg-rose-50 text-rose-700 font-medium">
+                        <span class="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
                           {r.potentially_ineligible} gap
-                        </Badge>
+                        </span>
                       {/if}
                     </div>
                   </Table.Cell>
-                  <Table.Cell class="text-right">
-                    <Button variant="ghost" size="sm" href={`/jobs/${r.id}/applicants`} class="h-7 px-2 text-xs">
-                      Ranking <ExternalLink class="ml-1 size-3" />
-                    </Button>
+                  <Table.Cell class="px-6 py-3.5 text-right">
+                    <a
+                      href={`/jobs/${r.id}/applicants`}
+                      class="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors"
+                    >
+                      Rankings <ArrowUpRight class="size-3" />
+                    </a>
                   </Table.Cell>
                 </Table.Row>
               {/each}
@@ -577,7 +555,7 @@
           </Table.Root>
         </div>
 
-        <div class="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-muted-foreground">
+        <div class="flex items-center justify-between border-t border-slate-100 px-6 py-3.5 text-xs text-slate-500">
           <span>Showing {jp.items.length} of {jp.total} job{jp.total === 1 ? '' : 's'}</span>
           <div class="flex items-center gap-2">
             <Button
@@ -588,11 +566,11 @@
                 pg--;
                 load();
               }}
-              class="h-7 px-2.5 text-xs"
+              class="h-7 rounded-full border-slate-200 px-3 text-xs shadow-none"
             >
               Previous
             </Button>
-            <span class="font-medium text-foreground">Page {pg} of {jp.totalPages}</span>
+            <span class="px-1 font-medium text-slate-700">Page {pg} of {jp.totalPages}</span>
             <Button
               variant="outline"
               size="sm"
@@ -601,118 +579,108 @@
                 pg++;
                 load();
               }}
-              class="h-7 px-2.5 text-xs"
+              class="h-7 rounded-full border-slate-200 px-3 text-xs shadow-none"
             >
               Next
             </Button>
           </div>
         </div>
-      </Card>
+      </section>
 
-      <!-- Side-by-side Job Visual Comparisons -->
-      <AutoViz
-        value={{
-          applications_by_job: jp.items.map((r) => ({ name: r.title, count: r.applications })),
-          average_score_by_job: jp.items.map((r) => ({ name: r.title, score: r.avg_score ?? 0 }))
-        }}
-        stats={false}
-        rootTitle="Jobs"
-      />
+      <div class="rounded-2xl border border-slate-200/80 bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <AutoViz
+          value={{
+            applications_by_job: jp.items.map((r) => ({ name: r.title, count: r.applications })),
+            average_score_by_job: jp.items.map((r) => ({ name: r.title, score: r.avg_score ?? 0 }))
+          }}
+          stats={false}
+          rootTitle="Jobs"
+        />
+      </div>
     {/if}
   {:else if tab === 'skills' && skillsPayload}
-    <!-- Purpose-built Skills Analytics View -->
     {@const sp = skillsPayload}
-    <div class="grid gap-5 lg:grid-cols-2 items-start">
-      <Card class="border-border bg-card shadow-sm">
-        <CardHeader class="pb-3 border-b border-border/60">
-          <CardTitle class="text-base font-semibold">Top Candidate Skills</CardTitle>
-          <CardDescription class="text-xs">
-            Most common skills extracted across active candidate resumes.
-          </CardDescription>
-        </CardHeader>
-        <CardContent class="pt-4">
-          {#if sp.candidateSkills.length === 0}
-            <p class="py-8 text-center text-sm text-muted-foreground">No candidate skills recorded in this range.</p>
-          {:else}
-            {@const maxCnt = Math.max(1, ...sp.candidateSkills.map((s) => s.candidate_count))}
-            <ul class="space-y-3">
-              {#each sp.candidateSkills as s, idx}
-                {@const clr = colorForLabel(s.skill, idx)}
-                {@const sharePct = Math.round((s.share <= 1 ? s.share * 100 : s.share) * 10) / 10}
-                <li class="space-y-1">
-                  <div class="flex items-center justify-between gap-2 text-sm">
-                    <span class="flex items-center gap-2 min-w-0">
-                      <span class="h-2.5 w-2.5 shrink-0 rounded-full" style={`background:${clr}`}></span>
-                      <span class="font-medium text-foreground capitalize truncate">{s.skill}</span>
-                    </span>
-                    <span class="text-xs tabular-nums shrink-0">
-                      <strong class="font-bold text-foreground">{s.candidate_count}</strong>
-                      <span class="text-muted-foreground ml-1">({sharePct}%)</span>
-                    </span>
-                  </div>
-                  <div class="h-2 w-full rounded-full bg-muted/70 overflow-hidden">
-                    <div
-                      class="h-full rounded-full transition-all duration-300"
-                      style={`width:${Math.min(100, (s.candidate_count / maxCnt) * 100)}%; background: linear-gradient(90deg, ${clr}, ${clr}CC)`}
-                    ></div>
-                  </div>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </CardContent>
-      </Card>
+    <div class="grid gap-6 lg:grid-cols-2 items-start">
+      <!-- Top Candidate Skills -->
+      <section class="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div class="pb-5">
+          <h2 class="text-sm font-semibold text-slate-900">Top candidate skills</h2>
+          <p class="mt-0.5 text-xs text-slate-500">Most frequent skills extracted across active resumes</p>
+        </div>
 
-      <Card class="border-border bg-card shadow-sm">
-        <CardHeader class="pb-3 border-b border-border/60">
-          <CardTitle class="text-base font-semibold">Required Skill Coverage</CardTitle>
-          <CardDescription class="text-xs">
-            Share of applicants matching each job skill requirement.
-          </CardDescription>
-        </CardHeader>
-        <CardContent class="pt-4">
-          {#if sp.requiredSkills.length === 0}
-            <p class="py-8 text-center text-sm text-muted-foreground">No skill requirements configured for jobs in this range.</p>
-          {:else}
-            <ul class="space-y-3">
-              {#each sp.requiredSkills as r}
-                {@const covRatio = r.coverage_rate <= 1 ? r.coverage_rate : r.coverage_rate / 100}
-                {@const covPct = Math.round(covRatio * 1000) / 10}
-                {@const clr = colorForRatio(covRatio)}
-                <li class="space-y-1">
-                  <div class="flex items-center justify-between gap-2 text-sm">
-                    <div class="flex items-center gap-2 min-w-0">
-                      <span class="font-medium text-foreground truncate">{r.skill}</span>
-                      <Badge
-                        variant="outline"
-                        class={`text-[10px] px-1.5 py-0 ${
-                          r.mandatory
-                            ? 'border-rose-200 bg-rose-50 text-rose-700'
-                            : 'border-sky-200 bg-sky-50 text-sky-700'
-                        }`}
-                      >
-                        {r.mandatory ? 'Mandatory' : `Weight ${Math.round((r.weight <= 1 ? r.weight * 100 : r.weight))}%`}
-                      </Badge>
-                    </div>
-                    <span class="text-xs font-bold tabular-nums shrink-0" style={`color:${clr}`}>
-                      {covPct}%
+        {#if sp.candidateSkills.length === 0}
+          <p class="py-10 text-center text-sm text-slate-400">No candidate skills recorded in this range.</p>
+        {:else}
+          {@const maxCnt = Math.max(1, ...sp.candidateSkills.map((s) => s.candidate_count))}
+          <ul class="space-y-4">
+            {#each sp.candidateSkills as s}
+              {@const sharePct = Math.round((s.share <= 1 ? s.share * 100 : s.share) * 10) / 10}
+              <li class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="truncate font-medium capitalize text-slate-800">{s.skill}</span>
+                  <span class="shrink-0 tabular-nums text-slate-500">
+                    <strong class="font-semibold text-slate-900">{s.candidate_count}</strong>
+                    <span class="ml-1">({sharePct}%)</span>
+                  </span>
+                </div>
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    class="h-full rounded-full bg-slate-900/80 transition-all duration-300"
+                    style={`width:${Math.min(100, (s.candidate_count / maxCnt) * 100)}%`}
+                  ></div>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
+      <!-- Required Skill Coverage -->
+      <section class="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div class="pb-5">
+          <h2 class="text-sm font-semibold text-slate-900">Required skill coverage</h2>
+          <p class="mt-0.5 text-xs text-slate-500">Share of applicants matching each configured requirement</p>
+        </div>
+
+        {#if sp.requiredSkills.length === 0}
+          <p class="py-10 text-center text-sm text-slate-400">No skill requirements configured in this range.</p>
+        {:else}
+          <ul class="space-y-4">
+            {#each sp.requiredSkills as r}
+              {@const covRatio = r.coverage_rate <= 1 ? r.coverage_rate : r.coverage_rate / 100}
+              {@const covPct = Math.round(covRatio * 1000) / 10}
+              <li class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="truncate font-medium text-slate-800">{r.skill}</span>
+                    <span
+                      class={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        r.mandatory
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {r.mandatory ? 'Mandatory' : `${Math.round(r.weight <= 1 ? r.weight * 100 : r.weight)}%`}
                     </span>
                   </div>
-                  <div class="h-2 w-full rounded-full bg-muted/70 overflow-hidden">
-                    <div
-                      class="h-full rounded-full transition-all duration-300"
-                      style={`width:${Math.min(100, covPct)}%; background: linear-gradient(90deg, ${clr}, ${clr}CC)`}
-                    ></div>
-                  </div>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </CardContent>
-      </Card>
+                  <span class="shrink-0 font-semibold text-slate-900 tabular-nums">{covPct}%</span>
+                </div>
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    class="h-full rounded-full transition-all duration-300"
+                    style={`width:${Math.min(100, covPct)}%; background-color:${covPct >= 65 ? '#00b289' : covPct >= 35 ? '#2457d6' : '#94a3b8'}`}
+                  ></div>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
     </div>
   {:else}
-    <!-- Overview, Candidates, Pipeline (using upgraded AutoViz) -->
-    <AutoViz value={data} rootTitle={humanize(tab)} />
+    <!-- Candidates & Pipeline Tabs -->
+    <div class="rounded-2xl border border-slate-200/80 bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      <AutoViz value={data} rootTitle={humanize(tab)} />
+    </div>
   {/if}
 </div>

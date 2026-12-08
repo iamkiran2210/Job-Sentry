@@ -15,6 +15,7 @@ from app.core.observability import SecurityHeadersMiddleware, StructuredRequestL
 from app.modules.analytics.router import router as analytics_router
 from app.modules.application_status.router import router as application_status_router
 from app.modules.auth.router import router as auth_router
+from app.modules.billing.router import router as billing_router
 from app.modules.candidate_intelligence.api.router import router as candidate_intelligence_router
 from app.modules.companies.router import router as companies_router
 from app.modules.health.router import router as health_router
@@ -72,6 +73,7 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 app.include_router(auth_router, prefix=settings.API_V1_PREFIX)
 app.include_router(users_router, prefix=settings.API_V1_PREFIX)
 app.include_router(companies_router, prefix=settings.API_V1_PREFIX)
+app.include_router(billing_router, prefix=settings.API_V1_PREFIX)
 app.include_router(jobs_router, prefix=settings.API_V1_PREFIX)
 app.include_router(ai_features_router, prefix=settings.API_V1_PREFIX)
 app.include_router(candidate_intelligence_router, prefix=settings.API_V1_PREFIX)

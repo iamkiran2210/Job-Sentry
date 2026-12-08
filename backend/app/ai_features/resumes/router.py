@@ -51,6 +51,11 @@ async def upload_resumes(
         cfg: ResumeSettings = Depends(get_settings),
 ):
     job = await ResumesService.job_for_upload(db, current_user, job_id)
+    from app.ai_features.ai.settings import build_company_ai_settings
+    from app.models.company import Company
+
+    company_obj = await db.get(Company, job.company_id) if job.company_id else None
+    build_company_ai_settings(company_obj)
     if len(files) > cfg.max_files_per_request:
         raise HTTPException(413, f"At most {cfg.max_files_per_request} files per request.")
     items: list[UploadItem] = []

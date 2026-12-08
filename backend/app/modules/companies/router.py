@@ -6,6 +6,8 @@ from app.models.user import User
 from app.modules.companies.service import CompaniesService
 from app.schemas.company import (
     CompanyCreateRequest,
+    CompanyEmailSettingsUpdateRequest,
+    CompanyEmailTestRequest,
     CompanyMemberGrantRequest,
     CompanyResponse,
     CompanyUpdateRequest,
@@ -70,6 +72,90 @@ async def update_my_company(
     return success_response(
         data=CompanyResponse.model_validate(company).model_dump(mode="json"),
         message="Company updated successfully",
+        status_code=status.HTTP_200_OK,
+    )
+
+
+@router.get(
+    "/me/email-settings/status",
+    status_code=status.HTTP_200_OK,
+    summary="Check SendPulse verified senders and email delivery readiness",
+)
+async def get_my_company_email_status(
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.modules.candidate_intelligence.notifications import (
+        fetch_sendpulse_verified_senders,
+        load_sendpulse_config,
+    )
+
+    company = await CompaniesService.get_user_company(db, current_user)
+    sp_cfg = load_sendpulse_config()
+    verified_senders = await fetch_sendpulse_verified_senders(config=sp_cfg) if sp_cfg else []
+    selected = (company.notification_email or "").strip().lower() or None
+    return success_response(
+        data={
+            "sendpulse_configured": sp_cfg is not None,
+            "sendpulse_verified_senders": verified_senders,
+            "selected_email": selected,
+            "selected_email_verified_in_sendpulse": bool(selected and selected in verified_senders),
+            "company_smtp_ready": bool(
+                selected and company.smtp_host and company.smtp_password_encrypted
+            ),
+        },
+        message="Email provider status retrieved",
+        status_code=status.HTTP_200_OK,
+    )
+
+
+@router.put(
+    "/me/email-settings",
+    status_code=status.HTTP_200_OK,
+    summary="Configure company notification sender email",
+    description="Sets the company's sender email address and optional direct SMTP credentials (via aiosmtplib) used across all candidate notifications.",
+)
+async def update_my_company_email_settings(
+    request: CompanyEmailSettingsUpdateRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    company = await CompaniesService.update_email_settings(db, current_user, request)
+    return success_response(
+        data=CompanyResponse.model_validate(company).model_dump(mode="json"),
+        message="Company notification email settings updated successfully",
+        status_code=status.HTTP_200_OK,
+    )
+
+
+@router.post(
+    "/me/email-settings/test",
+    status_code=status.HTTP_200_OK,
+    summary="Send a test candidate notification email using company email settings",
+    description="Sends a sample shortlist or rejection email using the company's configured sender address and provider.",
+)
+async def test_my_company_email_settings(
+    request: CompanyEmailTestRequest = CompanyEmailTestRequest(),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.modules.candidate_intelligence.notifications import send_candidate_notification
+
+    CompaniesService._require_company_admin(current_user)
+    company = await CompaniesService.get_user_company(db, current_user)
+    recipient = str(request.test_recipient) if request.test_recipient else current_user.email
+    result = await send_candidate_notification(
+        recipient_email=recipient,
+        candidate_name=current_user.name or "Test Candidate",
+        job_title="Sample Role (Email Configuration Test)",
+        company_name=company.name,
+        company=company,
+        outcome=request.outcome,
+        include_score=False,
+    )
+    return success_response(
+        data=result,
+        message="Test notification email processed",
         status_code=status.HTTP_200_OK,
     )
 

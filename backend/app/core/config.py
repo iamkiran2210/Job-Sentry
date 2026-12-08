@@ -25,6 +25,15 @@ class Settings(BaseSettings):
         default="postgresql+asyncpg://postgres:postgres@localhost:5432/job_sentry",
         description="Async PostgreSQL connection URL (asyncpg)",
     )
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=50)
+    DB_MAX_OVERFLOW: int = Field(default=10, ge=0, le=100)
+    DB_WORKER_POOL_SIZE: int = Field(default=2, ge=1, le=20)
+    DB_WORKER_MAX_OVERFLOW: int = Field(default=2, ge=0, le=20)
+    DB_DISABLE_PREPARED_STATEMENTS: bool = False
+    DB_SSL_MODE: str | None = Field(
+        default=None,
+        description="Optional override for PostgreSQL TLS mode (disable, require, verify-full).",
+    )
     REDIS_URL: str = "redis://localhost:6379/0"
     READY_REQUIRE_WORKER: bool = False
     GIT_COMMIT: str = "unknown"
@@ -43,9 +52,21 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # Google OAuth
-    GOOGLE_CLIENT_ID: str
-    GOOGLE_CLIENT_SECRET: str
+    # Google OAuth (optional; leave empty when Google Sign-In is not configured)
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+
+    # Optional dedicated encryption key for stored company secrets (SMTP / BYOK keys); falls back to JWT_SECRET
+    SMTP_ENCRYPTION_KEY: SecretStr | None = Field(default=None, validation_alias="SMTP_ENCRYPTION_KEY")
+
+    # Stripe Billing (Monthly Subscriptions)
+    FRONTEND_URL: str = "http://localhost:3000"
+    STRIPE_SECRET_KEY: SecretStr | None = Field(default=None, validation_alias="STRIPE_SECRET_KEY")
+    STRIPE_PUBLISHABLE_KEY: str = ""
+    STRIPE_WEBHOOK_SECRET: SecretStr | None = Field(default=None, validation_alias="STRIPE_WEBHOOK_SECRET")
+    STRIPE_PRICE_STARTER_MONTHLY: str = ""
+    STRIPE_PRICE_GROWTH_MONTHLY: str = ""
+    STRIPE_PRICE_SCALE_MONTHLY: str = ""
 
     # Optional import path in "package.module:factory" form for job requirement extraction.
     AI_REQUIREMENTS_PROVIDER: str = "app.ai_features.ai.requirements:build_provider"
@@ -76,6 +97,15 @@ class Settings(BaseSettings):
                 )
             self.DEBUG = False
             self.DOCS_ENABLED = False
+            origins = (
+                self.ALLOWED_CORS_ORIGINS
+                if isinstance(self.ALLOWED_CORS_ORIGINS, list)
+                else [self.ALLOWED_CORS_ORIGINS]
+            )
+            if any(origin.strip() == "*" for origin in origins):
+                raise ValueError(
+                    "ALLOWED_CORS_ORIGINS must not contain wildcard '*' in production when credentials are enabled"
+                )
         return self
 
     @field_validator("ALLOWED_CORS_ORIGINS", mode="before")

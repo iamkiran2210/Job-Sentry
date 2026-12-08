@@ -263,7 +263,7 @@ class NotifyCandidateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     outcome: Literal["shortlisted", "rejected"] | None = None
     feedback: str | None = Field(default=None, max_length=1000)
-    include_score: bool = True
+    include_score: bool = False
 
 
 class NotifyCandidateData(BaseModel):
@@ -271,6 +271,7 @@ class NotifyCandidateData(BaseModel):
     delivered: bool
     channel: str
     reason: str
+    sender: str | None = None
     recipient: str | None = None
     subject: str
     preview: str
@@ -278,6 +279,29 @@ class NotifyCandidateData(BaseModel):
 
 
 NotifyCandidateResponse = ApiResponse[NotifyCandidateData]
+
+
+class BulkNotifyJobRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    application_ids: list[UUID] | None = None
+    statuses: list[Literal["shortlisted", "rejected"]] = Field(
+        default_factory=lambda: ["shortlisted", "rejected"]
+    )
+    feedback: str | None = Field(default=None, max_length=1000)
+
+
+class BulkNotifyJobData(BaseModel):
+    job_id: UUID
+    total_targeted: int = 0
+    shortlisted_targeted: int = 0
+    rejected_targeted: int = 0
+    notifications_sent: int = 0
+    notifications_failed: int = 0
+    notifications_skipped: int = 0
+    notification_results: list[dict[str, Any]] = Field(default_factory=list)
+
+
+BulkNotifyJobResponse = ApiResponse[BulkNotifyJobData]
 
 
 class DecisionAgentsListData(BaseModel):

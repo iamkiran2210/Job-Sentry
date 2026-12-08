@@ -1,0 +1,95 @@
+map $http_x_forwarded_proto $forwarded_proto {
+    default $http_x_forwarded_proto;
+    ""      $scheme;
+}
+
+server {
+    listen ${PORT};
+    listen [::]:${PORT};
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    client_max_body_size 25M;
+    server_tokens off;
+
+    # Dynamic DNS resolver auto-detected from /etc/resolv.conf (Docker, Fly.io 6PN, or GCP Cloud Run)
+    resolver ${NGINX_RESOLVER} valid=10s;
+    resolver_timeout 5s;
+
+    # Gzip compression for fast mobile & edge delivery
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 256;
+    gzip_types
+        text/plain
+        text/css
+        text/javascript
+        application/javascript
+        application/json
+        application/xml
+        image/svg+xml
+        font/woff2;
+
+    # Dedicated frontend liveness probe (never depends on backend startup)
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Long-term immutable cache for hashed SvelteKit assets
+    location /_app/immutable/ {
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        access_log off;
+    }
+
+    # Reverse proxy API and health routes (supports Docker HTTP, Fly 6PN HTTP, and GCP Cloud Run HTTPS)
+    location /api/ {
+        set $backend_upstream "${BACKEND_UPSTREAM}";
+        proxy_pass $backend_upstream;
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Connection "";
+        proxy_set_header Host ${BACKEND_HOST_HEADER};
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_ignore_client_abort on;
+        proxy_connect_timeout 30s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+    }
+
+    location = /health {
+        set $backend_upstream "${BACKEND_UPSTREAM}";
+        proxy_pass $backend_upstream;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${BACKEND_HOST_HEADER};
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+    }
+
+    location = /ready {
+        set $backend_upstream "${BACKEND_UPSTREAM}";
+        proxy_pass $backend_upstream;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${BACKEND_HOST_HEADER};
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+    }
+
+    # Security headers & Google Identity Services (gsi/client) popup compatibility
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # SPA fallback for SvelteKit client-side routing
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
